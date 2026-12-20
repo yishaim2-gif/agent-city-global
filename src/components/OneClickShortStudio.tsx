@@ -1,27 +1,44 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Loader2,
+  Mic,
   Pause,
   Play,
   RotateCcw,
+  Shuffle,
   Sparkles,
   Volume2,
   VolumeX,
   Wand2,
+  Video,
 } from 'lucide-react';
 import {
   buildSmartFallbackShort,
+  generateOneClickShort,
+  getRandomPreset,
   ONE_CLICK_PRESETS,
+  VIRAL_CATEGORIES,
   type OneClickShortData,
   type ShortScene,
+  type ViralCategory,
 } from '@/lib/one-click-short';
+import { loadStudioSettings } from '@/lib/storage';
 import { CopyButton } from './CopyButton';
 
 const CANVAS_W = 720;
 const CANVAS_H = 1280;
+
+const VOICES = [
+  { id: 'christopher', label: 'Christopher (גברי אנרגטי)' },
+  { id: 'jenny', label: 'Jenny (נשי טבעי)' },
+  { id: 'guy', label: 'Guy (קריינות חדה)' },
+  { id: 'aria', label: 'Aria (אקספרסיבי)' },
+] as const;
+
+type VoiceId = (typeof VOICES)[number]['id'];
 
 interface Particle {
   x: number;
@@ -94,8 +111,8 @@ function drawShortFrame(
 
   // 3. Smooth floating particles
   for (const p of particles) {
-    const py = ((p.y + timeSec * p.speedY) % CANVAS_H + CANVAS_H) % CANVAS_H;
-    const px = ((p.x + timeSec * p.speedX) % CANVAS_W + CANVAS_W) % CANVAS_W;
+    const py = (((p.y + timeSec * p.speedY) % CANVAS_H) + CANVAS_H) % CANVAS_H;
+    const px = (((p.x + timeSec * p.speedX) % CANVAS_W) + CANVAS_W) % CANVAS_W;
     ctx.fillStyle = scene.accentHex;
     ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(timeSec * 2 + p.x));
     ctx.beginPath();
@@ -110,27 +127,18 @@ function drawShortFrame(
   ctx.fillStyle = scene.accentHex;
   ctx.fillRect(36, 44, (CANVAS_W - 72) * progress, 8);
 
-  // 5. Top badge (Hook / Scene indicator)
+  // 5. Top badge (Hook / Pattern Interrupt / Loop)
   ctx.font = '700 22px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  ctx.fillText(
-    scene.sceneNumber === 1
-      ? '⚡ HOOK'
-      : scene.sceneNumber === short.scenes.length
-        ? '💬 YOUR TURN'
-        : `PART ${scene.sceneNumber} / ${short.scenes.length}`,
-    CANVAS_W / 2,
-    104
-  );
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillText(scene.label, CANVAS_W / 2, 104);
 
-  // 6. Dynamic word-by-word highlighted subtitles (current scene words)
+  // 6. Dynamic word-by-word highlighted subtitles
   const sceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
   const maxWidth = CANVAS_W - 108;
   ctx.font = '800 48px Inter, system-ui, sans-serif';
   ctx.textBaseline = 'middle';
 
-  // Wrap words into lines
   const lines: Array<typeof sceneWords> = [];
   let currentLine: typeof sceneWords = [];
   let currentWidth = 0;
@@ -165,7 +173,6 @@ function drawShortFrame(
       const isSpoken = timeSec > w.endSec;
 
       if (isActive) {
-        // Highlight pill behind active word
         ctx.fillStyle = scene.accentHex;
         const padX = 12;
         const padY = 28;
@@ -190,7 +197,7 @@ function drawShortFrame(
     }
   });
 
-  // 7. Bottom watermark / CTA bar
+  // 7. Bottom watermark
   ctx.textAlign = 'center';
   ctx.font = '600 22px Inter, system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -198,14 +205,20 @@ function drawShortFrame(
 }
 
 export function OneClickShortStudio() {
-  const [topicInput, setTopicInput] = useState(ONE_CLICK_PRESETS[0].topicEnglish);
-  const [shortData, setShortData] = useState<OneClickShortData>(() =>
-    buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish)
+  const [selectedCategory, setSelectedCategory] = useState<ViralCategory>(
+    ONE_CLICK_PRESETS[0].category
   );
+  const [topicInput, setTopicInput] = useState(ONE_CLICK_PRESETS[0].topicEnglish);
+  const [voice, setVoice] = useState<VoiceId>('christopher');
+  const [shortData, setShortData] = useState<OneClickShortData>(() =>
+    buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
+  );
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  const [ttsStatus, setTtsStatus] = useState<string | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -216,29 +229,122 @@ export function OneClickShortStudio() {
   const rafRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(0);
 
-  const stopSpeech = useCallback(() => {
+  // Real TTS audio buffer + WebAudio playback refs
+  const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
+  const activeAudioCtxRef = useRef<AudioContext | null>(null);
+  const activeBeatTimerRef = useRef<number | null>(null);
+
+  const categoryPresets = useMemo(
+    () => ONE_CLICK_PRESETS.filter((p) => p.category === selectedCategory),
+    [selectedCategory]
+  );
+
+  const stopAllAudio = useCallback(() => {
+    if (activeBeatTimerRef.current) {
+      window.clearInterval(activeBeatTimerRef.current);
+      activeBeatTimerRef.current = null;
+    }
+    if (activeAudioCtxRef.current) {
+      void activeAudioCtxRef.current.close().catch(() => {});
+      activeAudioCtxRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
   }, []);
 
-  const speakEnglish = useCallback(
-    (text: string) => {
-      if (!soundEnabled) return;
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-US';
-      utterance.rate = 1.06;
-      utterance.pitch = 1.0;
-      const voices = window.speechSynthesis.getVoices();
-      const enVoice =
-        voices.find((v) => v.lang.startsWith('en-US')) ??
-        voices.find((v) => v.lang.startsWith('en'));
-      if (enVoice) utterance.voice = enVoice;
-      window.speechSynthesis.speak(utterance);
+  // Fetches real MP3 narration from /api/tts
+  const fetchTtsBuffer = useCallback(
+    async (text: string, voiceId: VoiceId): Promise<ArrayBuffer | null> => {
+      try {
+        setTtsStatus('מפיק קריינות אנגלית טבעית...');
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, voice: voiceId }),
+        });
+        if (!res.ok) {
+          setTtsStatus(null);
+          return null;
+        }
+        const buf = await res.arrayBuffer();
+        ttsArrayBufferRef.current = buf;
+        setTtsStatus('קריינות אנגלית מוכנה להטמעה');
+        return buf;
+      } catch {
+        setTtsStatus(null);
+        return null;
+      }
     },
-    [soundEnabled]
+    []
+  );
+
+  // Starts mixed AudioContext (real voiceover + ducked rhythmic beat)
+  const startMixedAudio = useCallback(
+    async (
+      destinationNode: AudioNode | null,
+      offsetSec = 0,
+      audioBufOverride?: ArrayBuffer | null
+    ) => {
+      stopAllAudio();
+      if (!soundEnabled && !destinationNode) return;
+
+      try {
+        const audioCtx = new AudioContext();
+        activeAudioCtxRef.current = audioCtx;
+        const target = destinationNode ?? audioCtx.destination;
+
+        // 1. Ducked rhythmic background music (kept subtle at 0.055 so voice is crystal clear)
+        const musicGain = audioCtx.createGain();
+        musicGain.gain.value = 0.055;
+        musicGain.connect(target);
+
+        const playBeat = (freq: number) => {
+          if (!activeAudioCtxRef.current || activeAudioCtxRef.current.state === 'closed') {
+            return;
+          }
+          const osc = audioCtx.createOscillator();
+          const env = audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+          env.gain.setValueAtTime(0.14, audioCtx.currentTime);
+          env.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.32);
+          osc.connect(env);
+          env.connect(musicGain);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.34);
+        };
+
+        playBeat(110);
+        let beatStep = 0;
+        activeBeatTimerRef.current = window.setInterval(() => {
+          beatStep += 1;
+          playBeat(beatStep % 2 === 0 ? 110 : 146.83);
+        }, 480);
+
+        // 2. Real English voiceover from /api/tts
+        const rawBuf = audioBufOverride ?? ttsArrayBufferRef.current;
+        if (rawBuf && rawBuf.byteLength > 0) {
+          const decoded = await audioCtx.decodeAudioData(rawBuf.slice(0));
+          const voiceSource = audioCtx.createBufferSource();
+          voiceSource.buffer = decoded;
+          const voiceGain = audioCtx.createGain();
+          voiceGain.gain.value = 1.0;
+          voiceSource.connect(voiceGain);
+          voiceGain.connect(target);
+          voiceSource.start(0, Math.max(0, offsetSec));
+        } else if (!destinationNode && 'speechSynthesis' in window) {
+          // Live preview fallback if TTS network failed
+          const u = new SpeechSynthesisUtterance(shortData.fullScriptEnglish);
+          u.lang = 'en-US';
+          u.rate = 1.06;
+          window.speechSynthesis.speak(u);
+        }
+      } catch {
+        // Ignore audio context errors gracefully
+      }
+    },
+    [shortData.fullScriptEnglish, soundEnabled, stopAllAudio]
   );
 
   // Render current frame whenever shortData or currentTime changes
@@ -264,7 +370,7 @@ export function OneClickShortStudio() {
       if (elapsed >= shortData.totalDurationSec) {
         setCurrentTime(0);
         setIsPlaying(false);
-        stopSpeech();
+        stopAllAudio();
         return;
       }
       setCurrentTime(elapsed);
@@ -280,50 +386,88 @@ export function OneClickShortStudio() {
 
   useEffect(() => {
     return () => {
-      stopSpeech();
+      stopAllAudio();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [stopSpeech]);
+  }, [stopAllAudio]);
 
-  const handleOneClickGenerate = useCallback(() => {
-    const clean = topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish;
-    setIsGenerating(true);
-    stopSpeech();
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setExportStatus(null);
+  const handleOneClickGenerate = useCallback(
+    async (overrideTopic?: string, overrideCategory?: ViralCategory) => {
+      const targetTopic =
+        (overrideTopic ?? topicInput).trim() || ONE_CLICK_PRESETS[0].topicEnglish;
+      const targetCat = overrideCategory ?? selectedCategory;
 
-    // Instant smart generation (works 100% offline/without API keys)
-    const generated = buildSmartFallbackShort(clean);
-    setShortData(generated);
-    setIsGenerating(false);
+      setIsGenerating(true);
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setExportStatus(null);
+      ttsArrayBufferRef.current = null;
 
-    // Auto-start preview with English narration
-    setIsPlaying(true);
-    speakEnglish(generated.fullScriptEnglish);
-  }, [speakEnglish, stopSpeech, topicInput]);
+      const settings = loadStudioSettings();
+      const generated = await generateOneClickShort(
+        targetTopic,
+        targetCat,
+        settings.geminiApiKey
+      );
+      setShortData(generated);
 
-  const handleTogglePlay = useCallback(() => {
+      const buf = await fetchTtsBuffer(generated.fullScriptEnglish, voice);
+      setIsGenerating(false);
+
+      setIsPlaying(true);
+      void startMixedAudio(null, 0, buf);
+    },
+    [
+      fetchTtsBuffer,
+      selectedCategory,
+      startMixedAudio,
+      stopAllAudio,
+      topicInput,
+      voice,
+    ]
+  );
+
+  const handleSurpriseMe = useCallback(() => {
+    const preset = getRandomPreset(topicInput);
+    setSelectedCategory(preset.category);
+    setTopicInput(preset.topicEnglish);
+    void handleOneClickGenerate(preset.topicEnglish, preset.category);
+  }, [handleOneClickGenerate, topicInput]);
+
+  const handleTogglePlay = useCallback(async () => {
     if (isPlaying) {
       setIsPlaying(false);
-      stopSpeech();
+      stopAllAudio();
     } else {
-      if (currentTime >= shortData.totalDurationSec - 0.1) {
-        setCurrentTime(0);
+      const startAt = currentTime >= shortData.totalDurationSec - 0.1 ? 0 : currentTime;
+      if (startAt === 0) setCurrentTime(0);
+      if (!ttsArrayBufferRef.current) {
+        await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
       }
       setIsPlaying(true);
-      if (currentTime < 0.5) {
-        speakEnglish(shortData.fullScriptEnglish);
-      }
+      void startMixedAudio(null, startAt);
     }
-  }, [currentTime, isPlaying, shortData.fullScriptEnglish, shortData.totalDurationSec, speakEnglish, stopSpeech]);
+  }, [
+    currentTime,
+    fetchTtsBuffer,
+    isPlaying,
+    shortData.fullScriptEnglish,
+    shortData.totalDurationSec,
+    startMixedAudio,
+    stopAllAudio,
+    voice,
+  ]);
 
-  const handleReplay = useCallback(() => {
-    stopSpeech();
+  const handleReplay = useCallback(async () => {
+    stopAllAudio();
     setCurrentTime(0);
+    if (!ttsArrayBufferRef.current) {
+      await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
+    }
     setIsPlaying(true);
-    speakEnglish(shortData.fullScriptEnglish);
-  }, [shortData.fullScriptEnglish, speakEnglish, stopSpeech]);
+    void startMixedAudio(null, 0);
+  }, [fetchTtsBuffer, shortData.fullScriptEnglish, startMixedAudio, stopAllAudio, voice]);
 
   const handleExportVideo = useCallback(async () => {
     if (isExporting) return;
@@ -333,11 +477,17 @@ export function OneClickShortStudio() {
       return;
     }
 
-    stopSpeech();
+    stopAllAudio();
     setIsPlaying(false);
     setIsExporting(true);
     setExportProgress(0);
-    setExportStatus('מכין קובץ וידאו 9:16...');
+    setExportStatus('מכין קריינות ואודיו להטמעה...');
+
+    // Ensure real TTS buffer is ready before recording
+    let rawBuf = ttsArrayBufferRef.current;
+    if (!rawBuf) {
+      rawBuf = await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
+    }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
@@ -347,39 +497,56 @@ export function OneClickShortStudio() {
 
     const videoStream = canvas.captureStream(30);
     let combinedStream: MediaStream = videoStream;
-    let audioCtx: AudioContext | null = null;
+    let exportAudioCtx: AudioContext | null = null;
     let beatTimer: number | null = null;
 
-    // Synthesize a clean rhythmic ambient pulse track so exported video has audio
     try {
-      audioCtx = new AudioContext();
-      const dest = audioCtx.createMediaStreamDestination();
-      const gain = audioCtx.createGain();
-      gain.gain.value = 0.08;
-      gain.connect(dest);
+      exportAudioCtx = new AudioContext();
+      const dest = exportAudioCtx.createMediaStreamDestination();
 
-      const playPulse = (freq: number) => {
-        if (!audioCtx) return;
-        const osc = audioCtx.createOscillator();
-        const env = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        env.gain.setValueAtTime(0.12, audioCtx.currentTime);
-        env.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+      // Ducked background beat
+      const musicGain = exportAudioCtx.createGain();
+      musicGain.gain.value = 0.055;
+      musicGain.connect(dest);
+
+      const playBeat = (freq: number) => {
+        if (!exportAudioCtx || exportAudioCtx.state === 'closed') return;
+        const osc = exportAudioCtx.createOscillator();
+        const env = exportAudioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, exportAudioCtx.currentTime);
+        env.gain.setValueAtTime(0.14, exportAudioCtx.currentTime);
+        env.gain.exponentialRampToValueAtTime(0.001, exportAudioCtx.currentTime + 0.32);
         osc.connect(env);
-        env.connect(gain);
+        env.connect(musicGain);
         osc.start();
-        osc.stop(audioCtx.currentTime + 0.36);
+        osc.stop(exportAudioCtx.currentTime + 0.34);
       };
 
-      playPulse(110);
-      beatTimer = window.setInterval(() => playPulse(146.83), 500);
+      playBeat(110);
+      let step = 0;
+      beatTimer = window.setInterval(() => {
+        step += 1;
+        playBeat(step % 2 === 0 ? 110 : 146.83);
+      }, 480);
+
+      // Real English voiceover embedded into the recording stream
+      if (rawBuf && rawBuf.byteLength > 0) {
+        const decoded = await exportAudioCtx.decodeAudioData(rawBuf.slice(0));
+        const voiceSource = exportAudioCtx.createBufferSource();
+        voiceSource.buffer = decoded;
+        const voiceGain = exportAudioCtx.createGain();
+        voiceGain.gain.value = 1.0;
+        voiceSource.connect(voiceGain);
+        voiceGain.connect(dest);
+        voiceSource.start(0);
+      }
+
       combinedStream = new MediaStream([
         ...videoStream.getVideoTracks(),
         ...dest.stream.getAudioTracks(),
       ]);
     } catch {
-      // Fallback to video-only stream if AudioContext is blocked
       combinedStream = videoStream;
     }
 
@@ -403,7 +570,7 @@ export function OneClickShortStudio() {
 
     recorder.onstop = () => {
       if (beatTimer) window.clearInterval(beatTimer);
-      if (audioCtx) void audioCtx.close().catch(() => {});
+      if (exportAudioCtx) void exportAudioCtx.close().catch(() => {});
 
       const isMp4 = selectedMime.includes('mp4');
       const ext = isMp4 ? 'mp4' : 'webm';
@@ -412,11 +579,12 @@ export function OneClickShortStudio() {
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const slug = shortData.topic
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 32) || 'viral-short';
+      const slug =
+        shortData.topic
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 32) || 'viral-short';
       a.href = url;
       a.download = `${slug}-9x16.${ext}`;
       document.body.appendChild(a);
@@ -425,7 +593,7 @@ export function OneClickShortStudio() {
       URL.revokeObjectURL(url);
 
       setExportProgress(100);
-      setExportStatus(`הווידאו הורד בהצלחה (${ext.toUpperCase()})!`);
+      setExportStatus(`הווידאו הורד בהצלחה עם קריינות באנגלית (${ext.toUpperCase()})!`);
       setIsExporting(false);
     };
 
@@ -441,7 +609,7 @@ export function OneClickShortStudio() {
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
       setExportProgress(pct);
-      setExportStatus(`מייצא וידאו 9:16... ${pct}%`);
+      setExportStatus(`מייצא וידאו 9:16 עם קריינות... ${pct}%`);
 
       if (elapsedMs < totalMs) {
         requestAnimationFrame(renderExportFrame);
@@ -451,7 +619,7 @@ export function OneClickShortStudio() {
     };
 
     requestAnimationFrame(renderExportFrame);
-  }, [isExporting, shortData, stopSpeech]);
+  }, [fetchTtsBuffer, isExporting, shortData, stopAllAudio, voice]);
 
   return (
     <section
@@ -460,30 +628,73 @@ export function OneClickShortStudio() {
     >
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex h-6 items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 text-[11px] font-semibold text-cyan-200">
-              קליק אחד · מוכן להורדה
+              קליק אחד · קריינות מוטמעת
+            </span>
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-purple-400/30 bg-purple-500/15 px-2 text-[11px] font-medium text-purple-200">
+              {shortData.source === 'gemini' ? 'תסריט Gemini AI' : 'מנוע ויראלי מובנה'}
             </span>
             <h2 className="font-display text-lg font-bold text-white sm:text-xl">
               סטודיו יצירת Shorts ויראליים באנגלית בלחיצה אחת
             </h2>
           </div>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-            בחרו רעיון מוכן או הקלידו נושא קצר באנגלית — המערכת מפיקה תסריט ממכר, קריינות, כתוביות דינמיות מילה-אחר-מילה ווידאו 9:16 מוכן להורדה (עובד מיידית גם בלי מפתח API).
+            בחרו קטגוריה ונושא (או לחצו &quot;הפתע אותי&quot;) — המערכת מפיקה תסריט לופאבילי, קריינות אנגלית אמיתית מוטמעת בקובץ, כתוביות מילה-אחר-מילה ומוזיקת רקע עדינה.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
-        {/* Left/Right (RTL start): Controls & Script */}
+        {/* Controls, Script, Export & YouTube Pack */}
         <div className="space-y-5">
+          {/* Categories */}
           <div>
-            <label
-              htmlFor="one-click-topic"
-              className="mb-2 block text-sm font-semibold text-zinc-100"
-            >
-              נושא הסרטון באנגלית (או בחרו מהרעיונות המוכנים)
-            </label>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-300">
+                קטגוריות ויראליות (15+ נושאים מוכנים):
+              </span>
+              <button
+                type="button"
+                id="surprise-me-btn"
+                disabled={isGenerating || isExporting}
+                onClick={handleSurpriseMe}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+                <span>הפתע אותי</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {VIRAL_CATEGORIES.map((cat) => {
+                const active = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    dir="ltr"
+                    disabled={isGenerating || isExporting}
+                    onClick={() => {
+                      setSelectedCategory(cat);
+                      const firstInCat = ONE_CLICK_PRESETS.find((p) => p.category === cat);
+                      if (firstInCat) setTopicInput(firstInCat.topicEnglish);
+                    }}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                        : 'border-white/10 bg-slate-950/60 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Topic Input + Voice + Generate */}
+          <div className="space-y-3">
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <input
                 id="one-click-topic"
@@ -499,7 +710,7 @@ export function OneClickShortStudio() {
                 type="button"
                 id="one-click-generate-btn"
                 disabled={isGenerating || isExporting}
-                onClick={handleOneClickGenerate}
+                onClick={() => void handleOneClickGenerate()}
                 className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
               >
                 {isGenerating ? (
@@ -511,28 +722,54 @@ export function OneClickShortStudio() {
               </button>
             </div>
 
-            {/* Ready-made presets */}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {ONE_CLICK_PRESETS.map((preset) => {
-                const active =
-                  topicInput.trim().toLowerCase() === preset.topicEnglish.toLowerCase();
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={isGenerating || isExporting}
-                    onClick={() => setTopicInput(preset.topicEnglish)}
-                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
-                        : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    {preset.labelHebrew}
-                  </button>
-                );
-              })}
+            {/* Category Presets + Voice Selector */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap gap-1.5">
+                {categoryPresets.map((preset) => {
+                  const active =
+                    topicInput.trim().toLowerCase() === preset.topicEnglish.toLowerCase();
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={isGenerating || isExporting}
+                      onClick={() => setTopicInput(preset.topicEnglish)}
+                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
+                          : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {preset.labelHebrew}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Mic className="h-3.5 w-3.5 text-cyan-300" />
+                <select
+                  value={voice}
+                  onChange={(e) => {
+                    setVoice(e.target.value as VoiceId);
+                    ttsArrayBufferRef.current = null;
+                  }}
+                  disabled={isGenerating || isExporting}
+                  aria-label="בחירת קול קריינות"
+                  className="rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
+                >
+                  {VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            {ttsStatus && (
+              <p className="text-[11px] text-cyan-300">{ttsStatus}</p>
+            )}
           </div>
 
           {/* Generated Script & Hook Breakdown */}
@@ -541,7 +778,7 @@ export function OneClickShortStudio() {
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-cyan-300" />
                 <h3 className="text-sm font-bold text-white">
-                  תסריט הסרטון ({shortData.totalDurationSec} שניות)
+                  תסריט הסרטון ({shortData.totalDurationSec} שניות · Loopable)
                 </h3>
               </div>
               <CopyButton
@@ -551,20 +788,19 @@ export function OneClickShortStudio() {
               />
             </div>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {shortData.scenes.map((scene) => (
                 <div
                   key={scene.sceneNumber}
                   className="rounded-lg border border-white/8 bg-black/35 p-3"
                 >
                   <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
-                    <span className="font-semibold text-cyan-300">
-                      סצנה {scene.sceneNumber}
-                      {scene.sceneNumber === 1 ? ' (Hook 2 שנ׳)' : ''}
+                    <span dir="ltr" className="font-semibold text-cyan-300">
+                      {scene.label}
                     </span>
                     <span className="font-mono">{scene.durationSec}s</span>
                   </div>
-                  <p dir="ltr" className="text-left text-xs leading-relaxed text-zinc-100 sm:text-sm">
+                  <p dir="ltr" className="text-left text-xs leading-relaxed text-zinc-100">
                     {scene.text}
                   </p>
                 </div>
@@ -577,10 +813,10 @@ export function OneClickShortStudio() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-emerald-100">
-                  ייצוא והורדה ישירה (9:16)
+                  ייצוא והורדה ישירה (9:16 + קריינות מוטמעת)
                 </h3>
                 <p className="text-xs text-zinc-300">
-                  מייצר קובץ וידאו מוכן להעלאה ל-YouTube Shorts / Reels / TikTok ישירות בדפדפן.
+                  מייצא קובץ וידאו מוכן להעלאה עם קריינות אנגלית אמיתית ומוזיקת רקע עדינה.
                 </p>
               </div>
               <button
@@ -614,10 +850,57 @@ export function OneClickShortStudio() {
               </div>
             )}
           </div>
+
+          {/* Ready for YouTube Shorts Upload Card */}
+          <div className="rounded-xl border border-rose-400/25 bg-rose-500/6 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <Video className="h-4 w-4 text-rose-400" />
+              <h3 className="text-sm font-bold text-white">
+                מוכן להעלאה ל-YouTube Shorts
+              </h3>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[10px] text-zinc-400">כותרת ויראלית (EN)</span>
+                  <p dir="ltr" className="truncate text-left text-xs font-semibold text-white">
+                    {shortData.youtubeTitle}
+                  </p>
+                </div>
+                <CopyButton text={shortData.youtubeTitle} label="העתק כותרת" size="xs" />
+              </div>
+
+              <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[10px] text-zinc-400">תיאור קצר (EN)</span>
+                  <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-200">
+                    {shortData.youtubeDescription}
+                  </p>
+                </div>
+                <CopyButton
+                  text={shortData.youtubeDescription}
+                  label="העתק תיאור"
+                  size="xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
+                <div dir="ltr" className="min-w-0 flex-1 text-left font-mono text-xs text-cyan-200">
+                  {shortData.youtubeHashtags.join(' ')}
+                </div>
+                <CopyButton
+                  text={shortData.youtubeHashtags.join(' ')}
+                  label="העתק Hashtags"
+                  size="xs"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* 9:16 Vertical Phone Preview */}
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center lg:sticky lg:top-24">
           <div className="relative w-full max-w-[300px] overflow-hidden rounded-[2rem] border-4 border-zinc-800 bg-slate-950 shadow-2xl shadow-cyan-500/10">
             <canvas
               ref={canvasRef}
@@ -631,7 +914,7 @@ export function OneClickShortStudio() {
           <div className="mt-3.5 flex items-center gap-2">
             <button
               type="button"
-              onClick={handleTogglePlay}
+              onClick={() => void handleTogglePlay()}
               disabled={isExporting}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
             >
@@ -650,7 +933,7 @@ export function OneClickShortStudio() {
 
             <button
               type="button"
-              onClick={handleReplay}
+              onClick={() => void handleReplay()}
               disabled={isExporting}
               aria-label="נגן מההתחלה"
               className="rounded-xl border border-white/15 bg-zinc-900 p-2 text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
@@ -661,10 +944,10 @@ export function OneClickShortStudio() {
             <button
               type="button"
               onClick={() => {
-                if (soundEnabled) stopSpeech();
+                if (soundEnabled) stopAllAudio();
                 setSoundEnabled((v) => !v);
               }}
-              aria-label={soundEnabled ? 'השתק קריינות' : 'הפעל קריינות'}
+              aria-label={soundEnabled ? 'השתק אודיו' : 'הפעל אודיו'}
               className="rounded-xl border border-white/15 bg-zinc-900 p-2 text-zinc-200 transition-colors hover:bg-zinc-800 cursor-pointer"
             >
               {soundEnabled ? (

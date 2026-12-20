@@ -1,13 +1,21 @@
+export type ViralCategory =
+  | 'Psychology Facts'
+  | 'Mind-Blowing Science'
+  | 'Space Mysteries'
+  | 'History Secrets'
+  | 'AI and Tech';
+
 export interface OneClickPreset {
   id: string;
+  category: ViralCategory;
   labelHebrew: string;
   topicEnglish: string;
-  hookPreview: string;
   palette: [string, string, string];
 }
 
 export interface ShortScene {
   sceneNumber: number;
+  label: string;
   text: string;
   durationSec: number;
   accentHex: string;
@@ -26,9 +34,13 @@ export interface TimedWord {
 export interface OneClickShortData {
   id: string;
   topic: string;
+  category: ViralCategory;
   titleEnglish: string;
   hookEnglish: string;
   ctaEnglish: string;
+  youtubeTitle: string;
+  youtubeDescription: string;
+  youtubeHashtags: string[];
   totalDurationSec: number;
   scenes: ShortScene[];
   words: TimedWord[];
@@ -36,34 +48,128 @@ export interface OneClickShortData {
   source: 'fallback' | 'gemini';
 }
 
+export const VIRAL_CATEGORIES: ViralCategory[] = [
+  'Psychology Facts',
+  'Mind-Blowing Science',
+  'Space Mysteries',
+  'History Secrets',
+  'AI and Tech',
+];
+
 export const ONE_CLICK_PRESETS: OneClickPreset[] = [
+  // Psychology Facts (3)
   {
-    id: 'gravity-loop',
-    labelHebrew: 'פיזיקה בלתי אפשרית ולופ חלק',
-    topicEnglish: 'Why water can freeze in mid-air',
-    hookPreview: 'Stop scrolling — this breaks physics.',
-    palette: ['#06b6d4', '#3b82f6', '#0f172a'],
-  },
-  {
-    id: 'brain-trick',
-    labelHebrew: 'טריק פסיכולוגי של המוח',
-    topicEnglish: 'A 3-second brain trick you cannot unsee',
-    hookPreview: 'Your brain is lying to you right now.',
+    id: 'psy-spotlight',
+    category: 'Psychology Facts',
+    labelHebrew: 'אפקט הזרקור הפסיכולוגי',
+    topicEnglish: 'Why nobody actually notices your embarrassing mistakes',
     palette: ['#a855f7', '#ec4899', '#1e1b4b'],
   },
   {
-    id: 'space-fact',
-    labelHebrew: 'עובדה מטורפת על החלל',
+    id: 'psy-doorway',
+    category: 'Psychology Facts',
+    labelHebrew: 'למה שוכחים כשנכנסים לחדר',
+    topicEnglish: 'Why your brain deletes your memory when you walk through a doorway',
+    palette: ['#c084fc', '#6366f1', '#1e1b4b'],
+  },
+  {
+    id: 'psy-mirage',
+    category: 'Psychology Facts',
+    labelHebrew: 'טריק ה-3 שניות במוח',
+    topicEnglish: 'A 3-second brain trick you cannot unsee',
+    palette: ['#e879f9', '#a855f7', '#2e1065'],
+  },
+
+  // Mind-Blowing Science (3)
+  {
+    id: 'sci-mpemba',
+    category: 'Mind-Blowing Science',
+    labelHebrew: 'מים חמים קופאים מהר יותר',
+    topicEnglish: 'Why hot water can freeze faster than cold water',
+    palette: ['#06b6d4', '#3b82f6', '#082f49'],
+  },
+  {
+    id: 'sci-glass',
+    category: 'Mind-Blowing Science',
+    labelHebrew: 'פיזיקה בלתי אפשרית',
+    topicEnglish: 'Why water can freeze in mid-air',
+    palette: ['#22d3ee', '#0ea5e9', '#0f172a'],
+  },
+  {
+    id: 'sci-bananas',
+    category: 'Mind-Blowing Science',
+    labelHebrew: 'הקרינה הסודית של בננות',
+    topicEnglish: 'Why bananas are naturally radioactive',
+    palette: ['#eab308', '#22c55e', '#18181b'],
+  },
+
+  // Space Mysteries (3)
+  {
+    id: 'space-blackhole',
+    category: 'Space Mysteries',
+    labelHebrew: 'מה קורה בתוך חור שחור',
     topicEnglish: 'What happens if you fall into a black hole',
-    hookPreview: 'Time literally stops for you here.',
     palette: ['#f59e0b', '#ef4444', '#18181b'],
   },
   {
-    id: 'ocean-mystery',
-    labelHebrew: 'הסוד של מעמקי האוקיינוס',
-    topicEnglish: 'The deepest sound ever recorded in the ocean',
-    hookPreview: 'Scientists still cannot explain this sound.',
+    id: 'space-silence',
+    category: 'Space Mysteries',
+    labelHebrew: 'הכוכב שיורד בו גשם של זכוכית',
+    topicEnglish: 'The planet where it rains molten glass sideways',
+    palette: ['#fb923c', '#dc2626', '#1c1917'],
+  },
+  {
+    id: 'space-time',
+    category: 'Space Mysteries',
+    labelHebrew: 'האסטרונאוט שחזר צעיר יותר',
+    topicEnglish: 'How astronauts literally time travel into the future',
+    palette: ['#38bdf8', '#818cf8', '#020617'],
+  },
+
+  // History Secrets (3)
+  {
+    id: 'hist-cleopatra',
+    category: 'History Secrets',
+    labelHebrew: 'קליאופטרה קרובה יותר לאייפון',
+    topicEnglish: 'Why Cleopatra lived closer to the iPhone than the pyramids',
+    palette: ['#fbbf24', '#b45309', '#1c1917'],
+  },
+  {
+    id: 'hist-viking',
+    category: 'History Secrets',
+    labelHebrew: 'הנשק הסודי של הוויקינגים',
+    topicEnglish: 'The impossible Viking sword made with modern-level steel',
+    palette: ['#f97316', '#991b1b', '#09090b'],
+  },
+  {
+    id: 'hist-library',
+    category: 'History Secrets',
+    labelHebrew: 'מה באמת אבד בספריית אלכסנדריה',
+    topicEnglish: 'The lost invention hidden inside the Library of Alexandria',
+    palette: ['#d97706', '#7c2d12', '#18181b'],
+  },
+
+  // AI and Tech (3)
+  {
+    id: 'ai-sleep',
+    category: 'AI and Tech',
+    labelHebrew: 'למה AI עדיין נכשל בדבר אחד פשוט',
+    topicEnglish: 'The one simple human task AI still cannot master',
     palette: ['#10b981', '#06b6d4', '#042f2e'],
+  },
+  {
+    id: 'ai-memory',
+    category: 'AI and Tech',
+    labelHebrew: 'איך הטלפון מנחש מה תכתבו',
+    topicEnglish: 'How your phone predicts your next thought in milliseconds',
+    palette: ['#34d399', '#3b82f6', '#020617'],
+  },
+  {
+    id: 'ai-quantum',
+    category: 'AI and Tech',
+    labelHebrew: 'מחשב קוונטי ב-15 שניות',
+    topicEnglish: 'Why a quantum computer breaks every password on Earth',
+    palette: ['#2dd4bf', '#a855f7', '#042f2e'],
   },
 ];
 
@@ -86,13 +192,24 @@ const POWER_WORDS = new Set([
   'comment',
   'now',
   'truth',
+  'loop',
   '100%',
   '3',
   '2',
   '1',
 ]);
 
-function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
+export function getRandomPreset(excludeTopic?: string): OneClickPreset {
+  const pool = excludeTopic
+    ? ONE_CLICK_PRESETS.filter(
+        (p) => p.topicEnglish.toLowerCase() !== excludeTopic.trim().toLowerCase()
+      )
+    : ONE_CLICK_PRESETS;
+  const list = pool.length > 0 ? pool : ONE_CLICK_PRESETS;
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+export function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
   const timed: TimedWord[] = [];
   let cursor = 0;
 
@@ -126,11 +243,15 @@ function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
   return timed;
 }
 
-export function buildSmartFallbackShort(topicInput: string): OneClickShortData {
+export function buildSmartFallbackShort(
+  topicInput: string,
+  categoryOverride?: ViralCategory
+): OneClickShortData {
   const cleanTopic = topicInput.trim() || 'Why your brain skips words';
   const preset = ONE_CLICK_PRESETS.find(
     (p) => p.topicEnglish.toLowerCase() === cleanTopic.toLowerCase()
   );
+  const category: ViralCategory = categoryOverride ?? preset?.category ?? 'Mind-Blowing Science';
 
   const c1 = preset?.palette[0] ?? '#22d3ee';
   const c2 = preset?.palette[1] ?? '#a855f7';
@@ -139,48 +260,62 @@ export function buildSmartFallbackShort(topicInput: string): OneClickShortData {
   const scenes: ShortScene[] = [
     {
       sceneNumber: 1,
-      text: `Wait — stop scrolling! ${cleanTopic} is way crazier than you think.`,
-      durationSec: 4.0,
+      label: '⚡ HOOK (2s)',
+      text: `Stop scrolling — ${cleanTopic} is way crazier than you think.`,
+      durationSec: 3.6,
       accentHex: c1,
       bgStart: '#020617',
       bgEnd: '#082f49',
     },
     {
       sceneNumber: 2,
-      text: `Most people miss this in the first two seconds, because your brain expects the normal pattern.`,
-      durationSec: 4.5,
+      label: '🔄 PATTERN INTERRUPT',
+      text: `Wait — almost everyone misses the hidden detail in the first two seconds.`,
+      durationSec: 3.8,
       accentHex: c2,
       bgStart: '#090d16',
       bgEnd: '#2e1065',
     },
     {
       sceneNumber: 3,
-      text: `Watch closely: when the rhythm shifts, everything flips in an instant and creates a loop you cannot unsee.`,
-      durationSec: 5.0,
+      label: '💡 THE TWIST',
+      text: `Here is the truth: when the pattern flips, your brain locks onto it instantly.`,
+      durationSec: 4.0,
       accentHex: c3,
       bgStart: '#18181b',
       bgEnd: '#451a03',
     },
     {
       sceneNumber: 4,
-      text: `Did you catch it on the first watch? Comment your guess below and follow for part two!`,
-      durationSec: 4.5,
+      label: '🔁 LOOP & CTA',
+      text: `Comment your guess below, follow for more, and watch why you should—`,
+      durationSec: 3.8,
       accentHex: '#34d399',
       bgStart: '#020617',
       bgEnd: '#064e3b',
     },
   ];
 
-  const totalDurationSec = scenes.reduce((sum, s) => sum + s.durationSec, 0);
+  const totalDurationSec = Number(
+    scenes.reduce((sum, s) => sum + s.durationSec, 0).toFixed(1)
+  );
   const words = buildTimedWords(scenes);
   const fullScriptEnglish = scenes.map((s) => s.text).join(' ');
+
+  const shortTitle =
+    cleanTopic.length > 56 ? `${cleanTopic.slice(0, 53)}...` : cleanTopic;
+  const catTag = `#${category.replace(/[^a-zA-Z0-9]/g, '')}`;
 
   return {
     id: `short-${Date.now()}`,
     topic: cleanTopic,
-    titleEnglish: cleanTopic.length > 52 ? `${cleanTopic.slice(0, 49)}...` : cleanTopic,
+    category,
+    titleEnglish: shortTitle,
     hookEnglish: scenes[0].text,
     ctaEnglish: scenes[3].text,
+    youtubeTitle: `${shortTitle} 🤯`,
+    youtubeDescription: `${scenes[0].text}\n\nDid you catch the loop at the end? Drop your guess in the comments and subscribe for daily mind-blowing Shorts!`,
+    youtubeHashtags: ['#shorts', '#viral', '#facts', catTag, '#didyouknow', '#mindblown'],
     totalDurationSec,
     scenes,
     words,
@@ -189,49 +324,104 @@ export function buildSmartFallbackShort(topicInput: string): OneClickShortData {
   };
 }
 
-export function buildShortFromText(
-  topic: string,
-  hook: string,
-  bodyLines: string[],
-  cta: string
-): OneClickShortData {
-  const palettes: Array<[string, string, string]> = [
-    ['#22d3ee', '#020617', '#082f49'],
-    ['#c084fc', '#090d16', '#2e1065'],
-    ['#fbbf24', '#18181b', '#451a03'],
-    ['#34d399', '#020617', '#064e3b'],
-  ];
+export async function generateOneClickShort(
+  topicInput: string,
+  category: ViralCategory,
+  geminiApiKey?: string
+): Promise<OneClickShortData> {
+  const cleanTopic = topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish;
+  const key = geminiApiKey?.trim() ?? '';
 
-  const allLines = [hook, ...bodyLines, cta].filter((l) => l.trim().length > 0);
-  const scenes: ShortScene[] = allLines.map((line, idx) => {
-    const wordCount = line.trim().split(/\s+/).length;
-    const durationSec = Math.max(3, Math.min(6.5, Number((wordCount * 0.42).toFixed(1))));
-    const pal = palettes[idx % palettes.length];
-    return {
-      sceneNumber: idx + 1,
-      text: line.trim(),
-      durationSec,
-      accentHex: pal[0],
-      bgStart: pal[1],
-      bgEnd: pal[2],
+  if (!key) {
+    return buildSmartFallbackShort(cleanTopic, category);
+  }
+
+  try {
+    const res = await fetch('/api/agents', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-gemini-api-key': key,
+      },
+      body: JSON.stringify({
+        agent: 'scriptwriter',
+        topic: cleanTopic,
+        style: 'ויזואלי / לופים ופיזיקה (Visual-First)',
+        selectedIdea: {
+          id: 1,
+          titleEnglish: cleanTopic,
+          hookEnglish: `Stop scrolling — ${cleanTopic}`,
+          summaryHebrew: cleanTopic,
+          loopMechanicEnglish: 'Seamless loopable ending connecting back to the opening hook.',
+          viralScore: 92,
+        },
+      }),
+    });
+
+    if (!res.ok) {
+      return buildSmartFallbackShort(cleanTopic, category);
+    }
+
+    const json = (await res.json()) as {
+      data?: {
+        scenes?: Array<{ sceneNumber: number; narrationEnglish: string; durationSec: number }>;
+      };
     };
-  });
 
-  const totalDurationSec = Number(
-    scenes.reduce((sum, s) => sum + s.durationSec, 0).toFixed(1)
-  );
-  const words = buildTimedWords(scenes);
+    const rawScenes = json.data?.scenes;
+    if (!rawScenes || rawScenes.length < 2) {
+      return buildSmartFallbackShort(cleanTopic, category);
+    }
 
-  return {
-    id: `short-${Date.now()}`,
-    topic,
-    titleEnglish: topic,
-    hookEnglish: hook,
-    ctaEnglish: cta,
-    totalDurationSec,
-    scenes,
-    words,
-    fullScriptEnglish: scenes.map((s) => s.text).join(' '),
-    source: 'gemini',
-  };
+    const palettes: Array<[string, string, string]> = [
+      ['#22d3ee', '#020617', '#082f49'],
+      ['#c084fc', '#090d16', '#2e1065'],
+      ['#fbbf24', '#18181b', '#451a03'],
+      ['#34d399', '#020617', '#064e3b'],
+    ];
+
+    const labels = ['⚡ HOOK (2s)', '🔄 PATTERN INTERRUPT', '💡 THE TWIST', '🔁 LOOP & CTA'];
+
+    const scenes: ShortScene[] = rawScenes.slice(0, 4).map((s, idx) => {
+      const pal = palettes[idx % palettes.length];
+      const text = s.narrationEnglish.trim();
+      const wordCount = text.split(/\s+/).length;
+      const durationSec = Math.max(2.8, Math.min(5.2, Number((wordCount * 0.42).toFixed(1))));
+      return {
+        sceneNumber: idx + 1,
+        label: labels[idx] ?? `PART ${idx + 1}`,
+        text,
+        durationSec,
+        accentHex: pal[0],
+        bgStart: pal[1],
+        bgEnd: pal[2],
+      };
+    });
+
+    const totalDurationSec = Number(
+      scenes.reduce((sum, s) => sum + s.durationSec, 0).toFixed(1)
+    );
+    const words = buildTimedWords(scenes);
+    const fullScriptEnglish = scenes.map((s) => s.text).join(' ');
+    const catTag = `#${category.replace(/[^a-zA-Z0-9]/g, '')}`;
+
+    return {
+      id: `short-${Date.now()}`,
+      topic: cleanTopic,
+      category,
+      titleEnglish: cleanTopic,
+      hookEnglish: scenes[0].text,
+      ctaEnglish: scenes[scenes.length - 1].text,
+      youtubeTitle: `${cleanTopic} 🤯`,
+      youtubeDescription: `${scenes[0].text}\n\nWatch until the loop! Comment below and subscribe for more.`,
+      youtubeHashtags: ['#shorts', '#viral', '#facts', catTag, '#didyouknow', '#mindblown'],
+      totalDurationSec,
+      scenes,
+      words,
+      fullScriptEnglish,
+      source: 'gemini',
+    };
+  } catch {
+    return buildSmartFallbackShort(cleanTopic, category);
+  }
 }
