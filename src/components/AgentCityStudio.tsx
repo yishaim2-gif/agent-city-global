@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Info,
+  Layers,
+  Wand2,
   X,
 } from 'lucide-react';
 import { AGENT_BY_ID, VIDEO_STYLES } from '@/lib/constants';
@@ -22,6 +24,7 @@ import { CityMap } from './CityMap';
 import { IdeaPicker } from './IdeaPicker';
 import { LiveCityLog } from './LiveCityLog';
 import { MissionControl } from './MissionControl';
+import { OneClickShortStudio } from './OneClickShortStudio';
 import { ProductionPack } from './ProductionPack';
 import { SettingsModal } from './SettingsModal';
 import type {
@@ -95,6 +98,7 @@ export function AgentCityStudio() {
   const [activeTab, setActiveTab] = useState<ProductionTab>('script');
   const [isBusy, setIsBusy] = useState(false);
 
+  const [studioMode, setStudioMode] = useState<'one_click' | 'multi_agent'>('one_click');
   const [logs, setLogs] = useState<CityLogEntry[]>([]);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -605,67 +609,104 @@ export function AgentCityStudio() {
       />
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-        {/* Top Hero: Interactive City Map */}
-        <CityMap
-          statuses={agentStatuses}
-          errorAgent={errorAgent}
-          errorMessage={errorMessage}
-          onRetryAgent={handleRetryAgent}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
+        {/* Studio Mode Switcher */}
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/75 p-2">
+          <button
+            type="button"
+            id="mode-one-click-btn"
+            onClick={() => setStudioMode('one_click')}
+            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:flex-none sm:text-sm cursor-pointer ${
+              studioMode === 'one_click'
+                ? 'bg-gradient-to-l from-cyan-400 to-emerald-400 text-slate-950 shadow-md shadow-cyan-500/20'
+                : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            <Wand2 className="h-4 w-4" />
+            <span>סטודיו קליק אחד (וידאו 9:16 מוכן להורדה)</span>
+          </button>
 
-        {/* Compact Live City Log */}
-        <LiveCityLog
-          logs={logs}
-          onClear={() =>
-            setLogs([
-              {
-                id: createUuid(),
-                agent: 'system',
-                message: 'היומן נוקה. העיר ממשיכה לפעול כרגיל.',
-                level: 'info',
-                timestamp: formatNowTime(),
-              },
-            ])
-          }
-        />
+          <button
+            type="button"
+            id="mode-multi-agent-btn"
+            onClick={() => setStudioMode('multi_agent')}
+            className={`inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-all sm:flex-none sm:text-sm cursor-pointer ${
+              studioMode === 'multi_agent'
+                ? 'bg-white/15 text-white border border-white/20'
+                : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+            }`}
+          >
+            <Layers className="h-4 w-4 text-purple-300" />
+            <span>מסלול 4 הסוכנים המלא (Gemini)</span>
+          </button>
+        </div>
 
-        {/* Active Workspace Stage */}
-        {showMissionControl && (
-          <MissionControl
-            topic={topic}
-            style={style}
-            isBusy={isBusy}
-            hasGeminiKey={hasGeminiKey}
-            previousProjectCount={previousTitles.length}
-            onTopicChange={setTopic}
-            onStyleChange={setStyle}
-            onLaunch={runTrendHunter}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
+        {studioMode === 'one_click' ? (
+          <OneClickShortStudio />
+        ) : (
+          <>
+            {/* Top Hero: Interactive City Map */}
+            <CityMap
+              statuses={agentStatuses}
+              errorAgent={errorAgent}
+              errorMessage={errorMessage}
+              onRetryAgent={handleRetryAgent}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
 
-        {showIdeaPicker && (
-          <IdeaPicker
-            ideas={ideas}
-            selectedIdeaId={selectedIdeaId}
-            isBusy={isBusy}
-            onSelect={(idea) => setSelectedIdeaId(idea.id)}
-            onApprove={handleApproveIdea}
-            onRegenerate={runTrendHunter}
-          />
-        )}
+            {/* Compact Live City Log */}
+            <LiveCityLog
+              logs={logs}
+              onClear={() =>
+                setLogs([
+                  {
+                    id: createUuid(),
+                    agent: 'system',
+                    message: 'היומן נוקה. העיר ממשיכה לפעול כרגיל.',
+                    level: 'info',
+                    timestamp: formatNowTime(),
+                  },
+                ])
+              }
+            />
 
-        {showProductionPack && activeProject && (
-          <ProductionPack
-            project={activeProject}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            onStatusChange={(nextStatus) =>
-              handleStatusChange(activeProject.id, nextStatus)
-            }
-            onNewProject={handleResetHome}
-          />
+            {/* Active Workspace Stage */}
+            {showMissionControl && (
+              <MissionControl
+                topic={topic}
+                style={style}
+                isBusy={isBusy}
+                hasGeminiKey={hasGeminiKey}
+                previousProjectCount={previousTitles.length}
+                onTopicChange={setTopic}
+                onStyleChange={setStyle}
+                onLaunch={runTrendHunter}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+            )}
+
+            {showIdeaPicker && (
+              <IdeaPicker
+                ideas={ideas}
+                selectedIdeaId={selectedIdeaId}
+                isBusy={isBusy}
+                onSelect={(idea) => setSelectedIdeaId(idea.id)}
+                onApprove={handleApproveIdea}
+                onRegenerate={runTrendHunter}
+              />
+            )}
+
+            {showProductionPack && activeProject && (
+              <ProductionPack
+                project={activeProject}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                onStatusChange={(nextStatus) =>
+                  handleStatusChange(activeProject.id, nextStatus)
+                }
+                onNewProject={handleResetHome}
+              />
+            )}
+          </>
         )}
       </main>
 
