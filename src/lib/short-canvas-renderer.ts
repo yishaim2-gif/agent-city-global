@@ -640,21 +640,123 @@ function drawCaptions(
   });
 }
 
+export interface RenderMediaOptions {
+  globalBgImage?: HTMLImageElement | null;
+  sceneBgImages?: Record<number, HTMLImageElement | null>;
+  channelWatermark?: string;
+}
+
+/**
+ * Renders a custom background image in 9:16 cover-fit mode with slow, smooth Ken Burns
+ * zoom & pan motion, plus a gentle dark scrim for maximum caption readability.
+ */
+function drawKenBurnsImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  sceneTime: number,
+  sceneDuration: number,
+  sceneNumber: number
+) {
+  const natW = img.naturalWidth || img.width;
+  const natH = img.naturalHeight || img.height;
+  if (!natW || !natH) return;
+
+  const progress = Math.min(1, Math.max(0, sceneTime / Math.max(0.5, sceneDuration)));
+  // Gentle alternating zoom/pan direction per scene
+  const zoomIn = sceneNumber % 2 === 1;
+  const zoom = zoomIn ? 1.04 + progress * 0.09 : 1.13 - progress * 0.09;
+  const panDirX = sceneNumber % 3 === 0 ? -1 : 1;
+  const panDirY = sceneNumber % 2 === 0 ? -1 : 1;
+  const panX = (progress - 0.5) * 34 * panDirX;
+  const panY = (progress - 0.5) * 26 * panDirY;
+
+  const canvasRatio = CANVAS_W / CANVAS_H;
+  const imgRatio = natW / natH;
+  let drawW = CANVAS_W;
+  let drawH = CANVAS_H;
+  if (imgRatio > canvasRatio) {
+    drawH = CANVAS_H;
+    drawW = CANVAS_H * imgRatio;
+  } else {
+    drawW = CANVAS_W;
+    drawH = CANVAS_W / imgRatio;
+  }
+
+  ctx.save();
+  ctx.translate(CANVAS_W / 2 + panX, CANVAS_H / 2 + panY);
+  ctx.scale(zoom, zoom);
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+
+  // Soft dark scrim overlay so captions pop cleanly over any photo
+  const scrim = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+  scrim.addColorStop(0, 'rgba(2, 6, 23, 0.52)');
+  scrim.addColorStop(0.5, 'rgba(2, 6, 23, 0.36)');
+  scrim.addColorStop(1, 'rgba(2, 6, 23, 0.68)');
+  ctx.fillStyle = scrim;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+}
+
+function drawChannelWatermark(ctx: CanvasRenderingContext2D, watermark?: string) {
+  const label = watermark?.trim();
+  if (!label) return;
+
+  ctx.save();
+  ctx.font = '700 24px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const paddingX = 18;
+  const w = Math.min(340, ctx.measureText(label).width + paddingX * 2);
+  ctx.globalAlpha = 0.72;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(54, 168, w, 42, 21);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.fillText(label, 54 + paddingX, 189, w - paddingX * 2);
+  ctx.restore();
+}
+
 export function drawShortFrame(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
   timeSec: number,
   state: SceneVisualState,
-  captionStyle: CaptionStyleId
+  captionStyle: CaptionStyleId,
+  media?: RenderMediaOptions
 ) {
   const { scene, sceneTime } = getSceneTiming(short.scenes, timeSec);
   const progress = Math.min(1, Math.max(0, timeSec / short.totalDurationSec));
+  const customImg =
+    media?.sceneBgImages?.[scene.sceneNumber] ?? media?.globalBgImage ?? null;
 
-  // 1. Unique animated cinematic category background
-  drawCategoryBackground(ctx, short.category, scene, timeSec, state);
+  // Visual Pattern Interrupt: subtle 120ms Zoom Punch on every scene transition
+  const isPunching = scene.sceneNumber > 1 && sceneTime < 0.12;
+  const punchFactor = isPunching
+    ? 1 + 0.048 * Math.pow(1 - sceneTime / 0.12, 2)
+    : 1;
+
+  ctx.save();
+  if (isPunching) {
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.scale(punchFactor, punchFactor);
+    ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+  }
+
+  // 1. Custom Ken Burns background image OR automatic cinematic category background
+  if (customImg) {
+    drawKenBurnsImage(ctx, customImg, sceneTime, scene.durationSec, scene.sceneNumber);
+  } else {
+    drawCategoryBackground(ctx, short.category, scene, timeSec, state);
+  }
 
   // 2. Central animated vector icon for the scene
   drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec, scene.iconType);
+  ctx.restore();
 
   // 3. Cinematic radial vignette
   drawCinematicVignette(ctx);
@@ -665,36 +767,53 @@ export function drawShortFrame(
   ctx.fillStyle = scene.accentHex;
   ctx.fillRect(54, 48, (CANVAS_W - 108) * progress, 8);
 
-  // 5. Sleek top scene badge
+  // 5. Sleek top scene badge with brief highlight pulse on scene change
+  const badgeHighlight = scene.sceneNumber > 1 && sceneTime < 0.35;
+  const badgeScale = badgeHighlight
+    ? 1 + 0.09 * Math.pow(1 - sceneTime / 0.35, 2)
+    : 1;
+
   ctx.save();
+  ctx.translate(CANVAS_W / 2, 120);
+  ctx.scale(badgeScale, badgeScale);
   ctx.font = '700 30px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
   const badgeW = Math.max(280, ctx.measureText(scene.label).width + 64);
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.65)';
-  ctx.strokeStyle = `${scene.accentHex}80`;
-  ctx.lineWidth = 2;
+  if (badgeHighlight) {
+    ctx.shadowColor = scene.accentHex;
+    ctx.shadowBlur = 24;
+  }
+  ctx.fillStyle = badgeHighlight ? scene.accentHex : 'rgba(2, 6, 23, 0.65)';
+  ctx.strokeStyle = badgeHighlight ? '#ffffff' : `${scene.accentHex}80`;
+  ctx.lineWidth = badgeHighlight ? 3 : 2;
   ctx.beginPath();
-  ctx.roundRect(CANVAS_W / 2 - badgeW / 2, 92, badgeW, 56, 28);
+  ctx.roundRect(-badgeW / 2, -28, badgeW, 56, 28);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#ffffff';
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = badgeHighlight ? '#020617' : '#ffffff';
   ctx.textBaseline = 'middle';
-  ctx.fillText(scene.label, CANVAS_W / 2, 120);
+  ctx.fillText(scene.label, 0, 0);
   ctx.restore();
 
-  // 6. Viral styled captions in YouTube Shorts safe zone
+  // 6. Optional refined Channel Watermark in top-left safe zone
+  drawChannelWatermark(ctx, media?.channelWatermark);
+
+  // 7. Viral styled captions in YouTube Shorts safe zone
   drawCaptions(ctx, short, scene, timeSec, captionStyle);
 
-  // 7. Subtle watermark above bottom safe margin
-  ctx.textAlign = 'center';
-  ctx.font = '600 24px Inter, system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  ctx.fillText('AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 96);
+  // 8. Subtle footer credit above bottom safe margin (only when no custom watermark set)
+  if (!media?.channelWatermark?.trim()) {
+    ctx.textAlign = 'center';
+    ctx.font = '600 24px Inter, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
+    ctx.fillText('AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 96);
+  }
 
-  // 8. Brief cinematic flash transition on scene cuts
-  if (scene.sceneNumber > 1 && sceneTime < 0.22) {
-    const flashAlpha = (1 - sceneTime / 0.22) * 0.52;
+  // 9. Brief cinematic flash transition on scene cuts
+  if (scene.sceneNumber > 1 && sceneTime < 0.2) {
+    const flashAlpha = (1 - sceneTime / 0.2) * 0.42;
     ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   }
@@ -704,12 +823,22 @@ export function drawThumbnailFrame(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
   state: SceneVisualState,
-  captionStyle: CaptionStyleId
+  captionStyle: CaptionStyleId,
+  media?: RenderMediaOptions
 ) {
   const hookScene = short.scenes[0];
-  drawCategoryBackground(ctx, short.category, hookScene, 1.4, state);
-  drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4);
+  const customImg =
+    media?.sceneBgImages?.[1] ?? media?.globalBgImage ?? null;
+
+  if (customImg) {
+    drawKenBurnsImage(ctx, customImg, 0.5, hookScene.durationSec, 1);
+  } else {
+    drawCategoryBackground(ctx, short.category, hookScene, 1.4, state);
+  }
+
+  drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4, hookScene.iconType);
   drawCinematicVignette(ctx);
+  drawChannelWatermark(ctx, media?.channelWatermark);
 
   // Bold category pill
   ctx.save();

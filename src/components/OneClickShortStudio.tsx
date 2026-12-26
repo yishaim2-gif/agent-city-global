@@ -12,6 +12,7 @@ import {
   Gauge,
   History,
   ImageDown,
+  ImagePlus,
   Loader2,
   Mic,
   Music,
@@ -24,10 +25,12 @@ import {
   Trash2,
   Type,
   Undo2,
+  Upload,
   Video,
   Volume2,
   VolumeX,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -60,6 +63,7 @@ import {
   drawShortFrame,
   drawThumbnailFrame,
   type CaptionStyleId,
+  type RenderMediaOptions,
   type SceneVisualState,
 } from '@/lib/short-canvas-renderer';
 import {
@@ -142,6 +146,13 @@ export function OneClickShortStudio() {
   const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
 
+  const [channelWatermark, setChannelWatermark] = useState<string>('');
+  const [globalBgUrl, setGlobalBgUrl] = useState<string | null>(null);
+  const [globalBgImage, setGlobalBgImage] = useState<HTMLImageElement | null>(null);
+  const [sceneBgUrls, setSceneBgUrls] = useState<Record<number, string>>({});
+  const [sceneBgImages, setSceneBgImages] = useState<Record<number, HTMLImageElement | null>>({});
+  const [isDraggingBg, setIsDraggingBg] = useState<boolean>(false);
+
   const [shortData, setShortData] = useState<OneClickShortData>(() =>
     buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
   );
@@ -169,10 +180,94 @@ export function OneClickShortStudio() {
 
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
   const activeMixRef = useRef<ActiveMixSession | null>(null);
+  const globalFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setRecentShorts(loadRecentShorts());
+    try {
+      const savedWm = window.localStorage.getItem('agent_city_channel_watermark_v1');
+      if (savedWm) setChannelWatermark(savedWm);
+    } catch {
+      // Ignore storage access errors
+    }
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('agent_city_channel_watermark_v1', channelWatermark);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [channelWatermark]);
+
+  const loadImageFromFile = useCallback(
+    (file: File, onLoaded: (url: string, img: HTMLImageElement) => void) => {
+      if (!file.type.startsWith('image/')) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => onLoaded(url, img);
+      img.onerror = () => URL.revokeObjectURL(url);
+      img.src = url;
+    },
+    []
+  );
+
+  const handleGlobalImageUpload = useCallback(
+    (file: File) => {
+      loadImageFromFile(file, (url, img) => {
+        setGlobalBgUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+        setGlobalBgImage(img);
+      });
+    },
+    [loadImageFromFile]
+  );
+
+  const handleClearGlobalBg = useCallback(() => {
+    setGlobalBgUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setGlobalBgImage(null);
+  }, []);
+
+  const handleSceneImageUpload = useCallback(
+    (sceneNumber: number, file: File) => {
+      loadImageFromFile(file, (url, img) => {
+        setSceneBgUrls((prev) => {
+          if (prev[sceneNumber]) URL.revokeObjectURL(prev[sceneNumber]);
+          return { ...prev, [sceneNumber]: url };
+        });
+        setSceneBgImages((prev) => ({ ...prev, [sceneNumber]: img }));
+      });
+    },
+    [loadImageFromFile]
+  );
+
+  const handleClearSceneBg = useCallback((sceneNumber: number) => {
+    setSceneBgUrls((prev) => {
+      if (prev[sceneNumber]) URL.revokeObjectURL(prev[sceneNumber]);
+      const next = { ...prev };
+      delete next[sceneNumber];
+      return next;
+    });
+    setSceneBgImages((prev) => {
+      const next = { ...prev };
+      delete next[sceneNumber];
+      return next;
+    });
+  }, []);
+
+  const renderMediaOptions = useMemo<RenderMediaOptions>(
+    () => ({
+      globalBgImage,
+      sceneBgImages,
+      channelWatermark,
+    }),
+    [globalBgImage, sceneBgImages, channelWatermark]
+  );
 
   const effectiveDurationSec = useMemo(
     () => Number((shortData.totalDurationSec / narrationSpeed).toFixed(2)),
@@ -290,8 +385,15 @@ export function OneClickShortStudio() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const modelTime = Math.min(shortData.totalDurationSec, currentTime * narrationSpeed);
-    drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle);
-  }, [shortData, currentTime, captionStyle, narrationSpeed]);
+    drawShortFrame(
+      ctx,
+      shortData,
+      modelTime,
+      visualStateRef.current,
+      captionStyle,
+      renderMediaOptions
+    );
+  }, [shortData, currentTime, captionStyle, narrationSpeed, renderMediaOptions]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -572,7 +674,13 @@ export function OneClickShortStudio() {
     const ctx = offscreen.getContext('2d');
     if (!ctx) return;
 
-    drawThumbnailFrame(ctx, shortData, visualStateRef.current, captionStyle);
+    drawThumbnailFrame(
+      ctx,
+      shortData,
+      visualStateRef.current,
+      captionStyle,
+      renderMediaOptions
+    );
 
     offscreen.toBlob((blob) => {
       if (!blob) return;
@@ -586,7 +694,7 @@ export function OneClickShortStudio() {
       URL.revokeObjectURL(url);
       setExportStatus('תמונת ה-Thumbnail (PNG 1080×1920) הורדה בהצלחה!');
     }, 'image/png');
-  }, [captionStyle, getSlug, shortData]);
+  }, [captionStyle, getSlug, renderMediaOptions, shortData]);
 
   const handleExportVideo = useCallback(async () => {
     if (isExporting) return;
@@ -712,7 +820,14 @@ export function OneClickShortStudio() {
       const elapsedMs = now - startMs;
       const elapsedSec = Math.min(effectiveDurationSec, elapsedMs / 1000);
       const modelTime = Math.min(shortData.totalDurationSec, elapsedSec * narrationSpeed);
-      drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle);
+      drawShortFrame(
+        ctx,
+        shortData,
+        modelTime,
+        visualStateRef.current,
+        captionStyle,
+        renderMediaOptions
+      );
       setCurrentTime(elapsedSec);
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
@@ -736,6 +851,7 @@ export function OneClickShortStudio() {
     musicMood,
     musicVolume,
     narrationSpeed,
+    renderMediaOptions,
     scaledScenes,
     sfxEnabled,
     shortData,
@@ -1129,6 +1245,52 @@ export function OneClickShortStudio() {
                               }
                               className="w-full rounded-lg border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs leading-relaxed text-white focus:border-cyan-400/60 focus:outline-none"
                             />
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-white/12 bg-black/30 px-2.5 py-2">
+                              <div className="flex items-center gap-2">
+                                {sceneBgUrls[scene.sceneNumber] ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={sceneBgUrls[scene.sceneNumber]}
+                                    alt={`רקע סצנה ${scene.sceneNumber}`}
+                                    className="h-8 w-8 rounded object-cover border border-white/15"
+                                  />
+                                ) : (
+                                  <ImagePlus className="h-4 w-4 text-cyan-300" />
+                                )}
+                                <span className="text-[11px] text-zinc-300">
+                                  {sceneBgUrls[scene.sceneNumber]
+                                    ? 'תמונת רקע מותאמת לסצנה (Ken Burns פעיל)'
+                                    : 'אופציונלי: תמונת רקע ייחודית לסצנה זו'}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25">
+                                  <Upload className="h-3 w-3" />
+                                  <span>העלה תמונה</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) handleSceneImageUpload(scene.sceneNumber, file);
+                                      e.currentTarget.value = '';
+                                    }}
+                                  />
+                                </label>
+                                {sceneBgUrls[scene.sceneNumber] && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearSceneBg(scene.sceneNumber)}
+                                    className="rounded-md border border-white/12 bg-zinc-900 p-1 text-zinc-400 hover:text-rose-200 cursor-pointer"
+                                    aria-label="הסר תמונה"
+                                    title="הסר תמונה"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         ) : (
                           <p
@@ -1337,6 +1499,128 @@ export function OneClickShortStudio() {
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Custom Global Background Image (Drag & Drop or Click) */}
+              <div className="space-y-2 border-t border-white/10 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold text-white">
+                      תמונת רקע כללית (אופציונלי · אפקט Ken Burns)
+                    </h4>
+                    <p className="text-[11px] text-zinc-400">
+                      ברירת המחדל היא רקעים קולנועיים אוטומטיים. ניתן להעלות תמונה משלכם בלחיצה או גרירה.
+                    </p>
+                  </div>
+                  {globalBgUrl && (
+                    <button
+                      type="button"
+                      onClick={handleClearGlobalBg}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/12 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>חזור לרקע אוטומטי</span>
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingBg(true);
+                  }}
+                  onDragLeave={() => setIsDraggingBg(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingBg(false);
+                    const file = e.dataTransfer.files?.[0];
+                    if (file) handleGlobalImageUpload(file);
+                  }}
+                  onClick={() => globalFileInputRef.current?.click()}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      globalFileInputRef.current?.click();
+                    }
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed p-3.5 transition-colors ${
+                    isDraggingBg
+                      ? 'border-cyan-400 bg-cyan-500/15'
+                      : 'border-white/15 bg-black/35 hover:border-cyan-400/45 hover:bg-cyan-500/6'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    {globalBgUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={globalBgUrl}
+                        alt="תמונת רקע כללית"
+                        className="h-12 w-9 rounded-lg object-cover border border-white/15"
+                      />
+                    ) : (
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-300">
+                        <Upload className="h-4 w-4" />
+                      </div>
+                    )}
+                    <div className="text-right">
+                      <p className="text-xs font-semibold text-zinc-100">
+                        {globalBgUrl
+                          ? 'תמונת רקע פעילה (9:16 cover-fit + Ken Burns)'
+                          : 'גררו תמונה לכאן או לחצו לבחירה'}
+                      </p>
+                      <p className="text-[10px] text-zinc-400">
+                        PNG / JPG / WEBP · מוצגת עם הצללה עדינה לקריאות מקסימלית
+                      </p>
+                    </div>
+                  </div>
+                  <input
+                    ref={globalFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleGlobalImageUpload(file);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Channel Watermark (persisted in localStorage) */}
+              <div className="space-y-1.5 border-t border-white/10 pt-4">
+                <label
+                  htmlFor="channel-watermark-input"
+                  className="block text-xs font-bold text-white"
+                >
+                  מיתוג ערוץ עדין (Channel Watermark · אופציונלי)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="channel-watermark-input"
+                    type="text"
+                    dir="ltr"
+                    maxLength={32}
+                    value={channelWatermark}
+                    onChange={(e) => setChannelWatermark(e.target.value)}
+                    placeholder="e.g. @MindBlownShorts"
+                    className="flex-1 rounded-xl border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs text-white placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none"
+                  />
+                  {channelWatermark && (
+                    <button
+                      type="button"
+                      onClick={() => setChannelWatermark('')}
+                      className="rounded-xl border border-white/12 bg-zinc-900 px-3 py-2 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                    >
+                      נקה
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  נשמר אוטומטית ב-localStorage ומופיע בשקיפות מעודנת גם בייצוא הווידאו וגם ב-Thumbnail.
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-black/35 p-3">
