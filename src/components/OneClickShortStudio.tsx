@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Copy,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
+  FileText,
   Gauge,
   History,
   ImageDown,
@@ -20,16 +24,17 @@ import {
   Trash2,
   Type,
   Undo2,
+  Video,
   Volume2,
   VolumeX,
   Wand2,
-  Video,
   Zap,
 } from 'lucide-react';
 import {
   analyzeRetentionScore,
   autoOptimizeShort,
   buildSmartFallbackShort,
+  buildSrtSubtitles,
   generateOneClickShort,
   getRandomPreset,
   ONE_CLICK_PRESETS,
@@ -67,6 +72,7 @@ import {
 } from '@/lib/studio-audio-mixer';
 import { loadStudioSettings } from '@/lib/storage';
 import { CopyButton } from './CopyButton';
+import { ShortsSafeZoneOverlay } from './ShortsSafeZoneOverlay';
 
 const VOICES = [
   { id: 'christopher', label: 'Christopher (גברי אנרגטי)' },
@@ -76,9 +82,50 @@ const VOICES = [
 ] as const;
 
 type VoiceId = (typeof VOICES)[number]['id'];
+type StudioTabId = 'scenes' | 'audio' | 'style' | 'export';
+
+interface ExportMeta {
+  format: 'MP4' | 'WebM';
+  codecLabel: string;
+  resolution: string;
+  sizeLabel: string;
+  filename: string;
+}
 
 const VIDEO_BITS_PER_SECOND = 8_000_000; // 8 Mbps crisp HD for YouTube Shorts
 const AUDIO_BITS_PER_SECOND = 192_000; // 192 kbps clean narration audio
+
+const MIME_PRIORITIES: Array<{ mime: string; format: 'MP4' | 'WebM'; label: string }> = [
+  {
+    mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    format: 'MP4',
+    label: 'H.264 / AAC',
+  },
+  {
+    mime: 'video/mp4;codecs=avc1.4d002a,mp4a.40.2',
+    format: 'MP4',
+    label: 'H.264 / AAC',
+  },
+  { mime: 'video/mp4', format: 'MP4', label: 'MP4' },
+  {
+    mime: 'video/webm;codecs=vp9,opus',
+    format: 'WebM',
+    label: 'VP9 / Opus',
+  },
+  {
+    mime: 'video/webm;codecs=vp8,opus',
+    format: 'WebM',
+    label: 'VP8 / Opus',
+  },
+  { mime: 'video/webm', format: 'WebM', label: 'WebM' },
+];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function OneClickShortStudio() {
   const [selectedCategory, setSelectedCategory] = useState<ViralCategory>(
@@ -92,6 +139,9 @@ export function OneClickShortStudio() {
   const [musicVolume, setMusicVolume] = useState<number>(0.45);
   const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
+  const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
+
   const [shortData, setShortData] = useState<OneClickShortData>(() =>
     buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
   );
@@ -110,13 +160,13 @@ export function OneClickShortStudio() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [lastExportMeta, setLastExportMeta] = useState<ExportMeta | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const visualStateRef = useRef<SceneVisualState>(createSceneVisualState());
   const rafRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(0);
 
-  // Real TTS audio buffer + active Web Audio mixer session ref
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
   const activeMixRef = useRef<ActiveMixSession | null>(null);
 
@@ -158,7 +208,6 @@ export function OneClickShortStudio() {
     }
   }, []);
 
-  // Fetches real MP3 narration from /api/tts
   const fetchTtsBuffer = useCallback(
     async (text: string, voiceId: VoiceId): Promise<ArrayBuffer | null> => {
       try {
@@ -184,7 +233,6 @@ export function OneClickShortStudio() {
     []
   );
 
-  // Starts live preview mix via studio-audio-mixer (voiceover + auto-ducked music + transition SFX)
   const startMixedAudio = useCallback(
     async (
       _unused: AudioNode | null,
@@ -236,7 +284,6 @@ export function OneClickShortStudio() {
     ]
   );
 
-  // Render current frame whenever shortData, currentTime, captionStyle, or speed changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -246,7 +293,6 @@ export function OneClickShortStudio() {
     drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle);
   }, [shortData, currentTime, captionStyle, narrationSpeed]);
 
-  // Playback animation loop (synced to effectiveDurationSec)
   useEffect(() => {
     if (!isPlaying) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -319,6 +365,7 @@ export function OneClickShortStudio() {
       setIsPlaying(false);
       setCurrentTime(0);
       setExportStatus(null);
+      setLastExportMeta(null);
       setEditingSceneNumber(null);
       ttsArrayBufferRef.current = null;
 
@@ -393,6 +440,7 @@ export function OneClickShortStudio() {
       setIsPlaying(false);
       setCurrentTime(0);
       setEditingSceneNumber(null);
+      setLastExportMeta(null);
       ttsArrayBufferRef.current = null;
       setSelectedCategory(entry.shortData.category);
       setTopicInput(entry.shortData.topic);
@@ -470,6 +518,30 @@ export function OneClickShortStudio() {
     void startMixedAudio(null, 0);
   }, [fetchTtsBuffer, shortData.fullScriptEnglish, startMixedAudio, stopAllAudio, voice]);
 
+  const getSlug = useCallback(() => {
+    return (
+      shortData.topic
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32) || 'viral-short'
+    );
+  }, [shortData.topic]);
+
+  const handleDownloadSrt = useCallback(() => {
+    const srtContent = buildSrtSubtitles(shortData, narrationSpeed);
+    const blob = new Blob([srtContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${getSlug()}-captions.srt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setExportStatus('קובץ כתוביות SRT הורד בהצלחה (מוכן להעלאה ל-YouTube SEO)!');
+  }, [getSlug, narrationSpeed, shortData]);
+
   const handleDownloadThumbnail = useCallback(() => {
     const offscreen = document.createElement('canvas');
     offscreen.width = CANVAS_W;
@@ -479,26 +551,19 @@ export function OneClickShortStudio() {
 
     drawThumbnailFrame(ctx, shortData, visualStateRef.current, captionStyle);
 
-    const slug =
-      shortData.topic
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-        .slice(0, 32) || 'viral-short';
-
     offscreen.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${slug}-thumbnail-1080x1920.png`;
+      a.download = `${getSlug()}-thumbnail-1080x1920.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setExportStatus('תמונת ה-Thumbnail (PNG 1080x1920) הורדה בהצלחה!');
+      setExportStatus('תמונת ה-Thumbnail (PNG 1080×1920) הורדה בהצלחה!');
     }, 'image/png');
-  }, [captionStyle, shortData]);
+  }, [captionStyle, getSlug, shortData]);
 
   const handleExportVideo = useCallback(async () => {
     if (isExporting) return;
@@ -512,9 +577,9 @@ export function OneClickShortStudio() {
     setIsPlaying(false);
     setIsExporting(true);
     setExportProgress(0);
+    setLastExportMeta(null);
     setExportStatus('מכין קריינות ואודיו להטמעה באיכות HD...');
 
-    // Ensure real TTS buffer is ready before recording
     let rawBuf = ttsArrayBufferRef.current;
     if (!rawBuf) {
       rawBuf = await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
@@ -556,27 +621,26 @@ export function OneClickShortStudio() {
       combinedStream = videoStream;
     }
 
-    const mimeCandidates = [
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm',
-    ];
-    const selectedMime =
-      mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+    // Prefer MP4 (H.264/AAC), gracefully fall back to WebM (VP9/VP8 Opus)
+    const picked =
+      MIME_PRIORITIES.find((item) => MediaRecorder.isTypeSupported(item.mime)) ?? {
+        mime: '',
+        format: 'WebM' as const,
+        label: 'WebM',
+      };
 
     const recorderOptions: MediaRecorderOptions = {
       videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
       audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
-      ...(selectedMime ? { mimeType: selectedMime } : {}),
+      ...(picked.mime ? { mimeType: picked.mime } : {}),
     };
 
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(combinedStream, recorderOptions);
     } catch {
-      recorder = selectedMime
-        ? new MediaRecorder(combinedStream, { mimeType: selectedMime })
+      recorder = picked.mime
+        ? new MediaRecorder(combinedStream, { mimeType: picked.mime })
         : new MediaRecorder(combinedStream);
     }
 
@@ -591,28 +655,29 @@ export function OneClickShortStudio() {
         mixSession = null;
       }
 
-      const isMp4 = selectedMime.includes('mp4');
-      const ext = isMp4 ? 'mp4' : 'webm';
+      const ext = picked.format === 'MP4' ? 'mp4' : 'webm';
       const blob = new Blob(chunks, {
-        type: selectedMime || 'video/webm',
+        type: picked.mime || 'video/webm',
       });
+      const filename = `${getSlug()}-1080x1920.${ext}`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const slug =
-        shortData.topic
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '')
-          .slice(0, 32) || 'viral-short';
       a.href = url;
-      a.download = `${slug}-1080x1920.${ext}`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
+      setLastExportMeta({
+        format: picked.format,
+        codecLabel: picked.label,
+        resolution: `${CANVAS_W}×${CANVAS_H}`,
+        sizeLabel: formatFileSize(blob.size),
+        filename,
+      });
       setExportProgress(100);
-      setExportStatus(`הווידאו הורד באיכות 1080x1920 8Mbps (${ext.toUpperCase()})!`);
+      setExportStatus(`הווידאו הורד בהצלחה (${picked.format} · ${picked.label})!`);
       setIsExporting(false);
     };
 
@@ -629,7 +694,7 @@ export function OneClickShortStudio() {
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
       setExportProgress(pct);
-      setExportStatus(`מייצא וידאו 1080x1920 (8Mbps)... ${pct}%`);
+      setExportStatus(`מייצא ${picked.format} (${CANVAS_W}×${CANVAS_H})... ${pct}%`);
 
       if (elapsedMs < totalMs) {
         requestAnimationFrame(renderExportFrame);
@@ -643,6 +708,7 @@ export function OneClickShortStudio() {
     captionStyle,
     effectiveDurationSec,
     fetchTtsBuffer,
+    getSlug,
     isExporting,
     musicMood,
     musicVolume,
@@ -655,143 +721,405 @@ export function OneClickShortStudio() {
     voiceVolume,
   ]);
 
+  const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
+    { id: 'scenes', label: 'סצנות וציון', icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: 'audio', label: 'קול ומוזיקה', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+    { id: 'style', label: 'עיצוב וכתוביות', icon: <Type className="h-3.5 w-3.5" /> },
+    { id: 'export', label: 'הפצה ו-SEO', icon: <Video className="h-3.5 w-3.5" /> },
+  ];
+
   return (
     <section
       aria-label="סטודיו יצירת סרטון בלחיצה אחת"
       className="studio-surface rounded-2xl border border-cyan-400/25 p-5 shadow-2xl shadow-black/40 sm:p-6"
     >
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
-        <div>
+      {/* CLEAN TOP HERO: Topic Input + Primary One-Click Button + Viral Idea Chips */}
+      <div className="space-y-4 border-b border-white/10 pb-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex h-6 items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 text-[11px] font-semibold text-cyan-200">
               1080×1920 · 8Mbps HD
             </span>
-            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-purple-400/30 bg-purple-500/15 px-2 text-[11px] font-medium text-purple-200">
-              {shortData.source === 'gemini' ? 'תסריט Gemini AI' : 'מנוע ויראלי מובנה'}
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/12 px-2 font-mono text-[11px] font-bold text-amber-200">
+              Retention: {retention.totalScore}/100
             </span>
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              סטודיו יצירת Shorts ויראליים באנגלית בלחיצה אחת
-            </h2>
+            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-purple-400/30 bg-purple-500/15 px-2 text-[11px] font-medium text-purple-200">
+              {shortData.source === 'gemini' ? 'Gemini AI' : 'מנוע ויראלי מובנה'}
+            </span>
           </div>
-          <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-            ויזואל קולנועי ייחודי לכל קטגוריה, 3 סגנונות כתוביות ויראליות באזור בטוח ל-YouTube Shorts, קריינות אנגלית מוטמעת ו-Thumbnail PNG להורדה.
-          </p>
+
+          <button
+            type="button"
+            id="surprise-me-btn"
+            disabled={isGenerating || isExporting}
+            onClick={handleSurpriseMe}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+          >
+            <Shuffle className="h-3.5 w-3.5" />
+            <span>הפתע אותי</span>
+          </button>
+        </div>
+
+        {/* Single prominent input + CTA row */}
+        <div className="flex flex-col gap-2.5 sm:flex-row">
+          <input
+            id="one-click-topic"
+            type="text"
+            dir="ltr"
+            value={topicInput}
+            onChange={(e) => setTopicInput(e.target.value)}
+            disabled={isGenerating || isExporting}
+            placeholder="Enter a viral English Short topic (e.g. Why water freezes in mid-air)"
+            className="flex-1 rounded-xl border border-white/15 bg-slate-950/90 px-4 py-3.5 text-left text-sm text-white placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none focus:ring-2 focus:ring-cyan-400/20"
+          />
+          <button
+            type="button"
+            id="one-click-generate-btn"
+            dir="ltr"
+            disabled={isGenerating || isExporting}
+            onClick={() => void handleOneClickGenerate()}
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-6 py-3.5 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+          >
+            {isGenerating ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Wand2 className="h-4 w-4" />
+            )}
+            <span>{isGenerating ? 'Generating...' : 'Generate Full English Short'}</span>
+          </button>
+        </div>
+
+        {/* Compact Category + Viral Idea Chips */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {VIRAL_CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  dir="ltr"
+                  disabled={isGenerating || isExporting}
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    const firstInCat = ONE_CLICK_PRESETS.find((p) => p.category === cat);
+                    if (firstInCat) {
+                      const next = buildSmartFallbackShort(firstInCat.topicEnglish, cat);
+                      setTopicInput(firstInCat.topicEnglish);
+                      setShortData(next);
+                      setOriginalShortData(next);
+                      setEditingSceneNumber(null);
+                      ttsArrayBufferRef.current = null;
+                    }
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
+                      : 'border-white/10 bg-slate-950/60 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {categoryPresets.map((preset) => {
+              const active =
+                topicInput.trim().toLowerCase() === preset.topicEnglish.toLowerCase();
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  disabled={isGenerating || isExporting}
+                  onClick={() => {
+                    const next = buildSmartFallbackShort(
+                      preset.topicEnglish,
+                      preset.category
+                    );
+                    setTopicInput(preset.topicEnglish);
+                    setShortData(next);
+                    setOriginalShortData(next);
+                    setEditingSceneNumber(null);
+                    ttsArrayBufferRef.current = null;
+                  }}
+                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
+                      : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {preset.labelHebrew}
+                </button>
+              );
+            })}
+            {ttsStatus && (
+              <span className="mr-auto text-[11px] text-cyan-300">{ttsStatus}</span>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
-        {/* Controls, Script, Export & YouTube Pack */}
-        <div className="space-y-5">
-          {/* Categories */}
-          <div>
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-zinc-300">
-                קטגוריות ויראליות (15+ נושאים מוכנים):
-              </span>
-              <button
-                type="button"
-                id="surprise-me-btn"
-                disabled={isGenerating || isExporting}
-                onClick={handleSurpriseMe}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
-              >
-                <Shuffle className="h-3.5 w-3.5" />
-                <span>הפתע אותי</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {VIRAL_CATEGORIES.map((cat) => {
-                const active = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    dir="ltr"
-                    disabled={isGenerating || isExporting}
-                    onClick={() => {
-                      setSelectedCategory(cat);
-                      const firstInCat = ONE_CLICK_PRESETS.find((p) => p.category === cat);
-                      if (firstInCat) {
-                        setTopicInput(firstInCat.topicEnglish);
-                        setShortData(buildSmartFallbackShort(firstInCat.topicEnglish, cat));
-                        ttsArrayBufferRef.current = null;
-                      }
-                    }}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
-                        : 'border-white/10 bg-slate-950/60 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
+      {/* MAIN STUDIO WORKSPACE: Tabbed Controls + Sticky 9:16 Preview */}
+      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-start">
+        {/* Left/Right (RTL start): Clean Tabbed Panel */}
+        <div className="space-y-4">
+          <div
+            role="tablist"
+            aria-label="הגדרות הסטודיו"
+            className="flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-slate-950/80 p-1.5"
+          >
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all cursor-pointer sm:flex-none ${
+                    isActive
+                      ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-400/40'
+                      : 'border border-transparent text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Topic Input + Voice + Generate */}
-          <div className="space-y-3">
-            <div className="flex flex-col gap-2.5 sm:flex-row">
-              <input
-                id="one-click-topic"
-                type="text"
-                dir="ltr"
-                value={topicInput}
-                onChange={(e) => setTopicInput(e.target.value)}
-                disabled={isGenerating || isExporting}
-                placeholder="e.g. Why water can freeze in mid-air"
-                className="flex-1 rounded-xl border border-white/12 bg-slate-950/90 px-4 py-3 text-left text-sm text-white placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none focus:ring-2 focus:ring-cyan-400/20"
-              />
-              <button
-                type="button"
-                id="one-click-generate-btn"
-                disabled={isGenerating || isExporting}
-                onClick={() => void handleOneClickGenerate()}
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-cyan-400 to-emerald-400 px-5 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-              >
-                {isGenerating ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Wand2 className="h-4 w-4" />
-                )}
-                <span>צור סרטון בלחיצה אחת</span>
-              </button>
-            </div>
+          {/* TAB 1: SCENES & RETENTION SCORE */}
+          {activeTab === 'scenes' && (
+            <div className="space-y-4">
+              {/* Retention Score Card */}
+              <div className="rounded-xl border border-amber-400/25 bg-gradient-to-l from-amber-500/8 via-slate-950/80 to-cyan-500/8 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 font-mono text-sm font-black text-amber-200">
+                      {retention.totalScore}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <Gauge className="h-4 w-4 text-amber-300" />
+                        <h3 className="text-sm font-bold text-white">
+                          מדד שימור צפיות ({retention.grade})
+                        </h3>
+                      </div>
+                      <p className="text-[11px] text-zinc-400">
+                        קצב: <span className="font-mono text-zinc-200">{retention.wordsPerSec}</span> מילים/שנ׳ (יעד 2.6–3.2) · אורך: <span className="font-mono text-zinc-200">{retention.effectiveDurationSec}s</span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    id="auto-optimize-btn"
+                    disabled={isExporting}
+                    onClick={handleAutoOptimize}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-400/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition-colors hover:bg-amber-400/30 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    <span>שפר Hook וקצב אוטומטית</span>
+                  </button>
+                </div>
 
-            {/* Category Presets + Voice Selector */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap gap-1.5">
-                {categoryPresets.map((preset) => {
-                  const active =
-                    topicInput.trim().toLowerCase() === preset.topicEnglish.toLowerCase();
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      disabled={isGenerating || isExporting}
-                      onClick={() => {
-                        setTopicInput(preset.topicEnglish);
-                        setShortData(
-                          buildSmartFallbackShort(preset.topicEnglish, preset.category)
-                        );
-                        ttsArrayBufferRef.current = null;
-                      }}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
-                          : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
-                      }`}
-                    >
-                      {preset.labelHebrew}
-                    </button>
-                  );
-                })}
+                <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      retention.totalScore >= 85
+                        ? 'bg-gradient-to-l from-emerald-400 to-cyan-400'
+                        : retention.totalScore >= 65
+                          ? 'bg-gradient-to-l from-amber-400 to-cyan-400'
+                          : 'bg-gradient-to-l from-rose-400 to-amber-400'
+                    }`}
+                    style={{ width: `${retention.totalScore}%` }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                  <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                    <span className="block text-zinc-400">Hook</span>
+                    <span className="font-mono font-bold text-cyan-200">{retention.hookScore}/30</span>
+                  </div>
+                  <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                    <span className="block text-zinc-400">קצב מילים</span>
+                    <span className="font-mono font-bold text-purple-200">{retention.paceScore}/25</span>
+                  </div>
+                  <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                    <span className="block text-zinc-400">אורך Shorts</span>
+                    <span className="font-mono font-bold text-amber-200">{retention.durationScore}/25</span>
+                  </div>
+                  <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                    <span className="block text-zinc-400">סיום Loop</span>
+                    <span className="font-mono font-bold text-emerald-200">{retention.loopScore}/20</span>
+                  </div>
+                </div>
+
+                <ul className="space-y-1 text-[11px] leading-relaxed text-zinc-300">
+                  {retention.tipsHebrew.map((tip) => (
+                    <li key={tip} className="flex items-start gap-1.5">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
+                      <span>{tip}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Mic className="h-3.5 w-3.5 text-cyan-300" />
+              {/* Quick Scene Editor */}
+              <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-white">
+                    עורך סצנות מהיר ({effectiveDurationSec} שנ׳ ב-{narrationSpeed}x)
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      onClick={handleResetScript}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-white/25 hover:text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      <Undo2 className="h-3 w-3" />
+                      <span>אפס</span>
+                    </button>
+                    <CopyButton text={shortData.fullScriptEnglish} label="העתק תסריט" size="xs" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {shortData.scenes.map((scene) => {
+                    const isEditing = editingSceneNumber === scene.sceneNumber;
+                    const defaultIcon: SceneIconType =
+                      scene.sceneNumber === 1
+                        ? 'lightning'
+                        : scene.sceneNumber === 2
+                          ? 'radar'
+                          : scene.sceneNumber === 3
+                            ? 'prism'
+                            : 'loop';
+
+                    return (
+                      <div
+                        key={scene.sceneNumber}
+                        className={`rounded-lg border p-3 transition-colors ${
+                          isEditing
+                            ? 'border-cyan-400/60 bg-cyan-500/8 sm:col-span-2'
+                            : 'border-white/8 bg-black/35 hover:border-white/20'
+                        }`}
+                      >
+                        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                          <span dir="ltr" className="font-semibold text-cyan-300">
+                            {scene.label}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono">{scene.durationSec}s</span>
+                            <button
+                              type="button"
+                              disabled={isExporting}
+                              onClick={() =>
+                                setEditingSceneNumber(isEditing ? null : scene.sceneNumber)
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-zinc-200 hover:border-cyan-400/40 hover:text-cyan-100 cursor-pointer"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              <span>{isEditing ? 'סגור' : 'ערוך'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="mt-2 space-y-2.5">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <div>
+                                <label className="mb-1 block text-[10px] text-zinc-400">
+                                  כותרת קצרה
+                                </label>
+                                <input
+                                  type="text"
+                                  dir="ltr"
+                                  value={scene.label}
+                                  onChange={(e) =>
+                                    handleUpdateScene(scene.sceneNumber, { label: e.target.value })
+                                  }
+                                  className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[10px] text-zinc-400">
+                                  אייקון וקטורי
+                                </label>
+                                <select
+                                  value={scene.iconType ?? defaultIcon}
+                                  onChange={(e) =>
+                                    handleUpdateScene(scene.sceneNumber, {
+                                      iconType: e.target.value as SceneIconType,
+                                    })
+                                  }
+                                  className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
+                                >
+                                  {SCENE_ICON_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[10px] text-zinc-400">
+                                  משך (שניות)
+                                </label>
+                                <input
+                                  type="number"
+                                  min={1.5}
+                                  max={20}
+                                  step={0.2}
+                                  value={scene.durationSec}
+                                  onChange={(e) =>
+                                    handleUpdateScene(scene.sceneNumber, {
+                                      durationSec: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                            <textarea
+                              rows={2}
+                              dir="ltr"
+                              value={scene.text}
+                              onChange={(e) =>
+                                handleUpdateScene(scene.sceneNumber, { text: e.target.value })
+                              }
+                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs leading-relaxed text-white focus:border-cyan-400/60 focus:outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <p
+                            dir="ltr"
+                            onClick={() => !isExporting && setEditingSceneNumber(scene.sceneNumber)}
+                            className="cursor-pointer text-left text-xs leading-relaxed text-zinc-100"
+                          >
+                            {scene.text}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: AUDIO MIXER */}
+          {activeTab === 'audio' && (
+            <div className="rounded-xl border border-purple-400/20 bg-slate-950/75 p-4 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Mic className="h-4 w-4 text-cyan-300" />
+                  <span className="text-sm font-bold text-white">קול קריינות (אנגלית)</span>
+                </div>
                 <select
                   value={voice}
                   onChange={(e) => {
@@ -800,7 +1128,7 @@ export function OneClickShortStudio() {
                   }}
                   disabled={isGenerating || isExporting}
                   aria-label="בחירת קול קריינות"
-                  className="rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
+                  className="rounded-lg border border-white/12 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
                 >
                   {VOICES.map((v) => (
                     <option key={v.id} value={v.id}>
@@ -809,527 +1137,251 @@ export function OneClickShortStudio() {
                   ))}
                 </select>
               </div>
-            </div>
 
-            {ttsStatus && (
-              <p className="text-[11px] text-cyan-300">{ttsStatus}</p>
-            )}
-          </div>
-
-          {/* Caption Style Quick Picker */}
-          <div className="rounded-xl border border-white/10 bg-slate-950/65 p-3.5">
-            <div className="mb-2 flex items-center gap-2">
-              <Type className="h-4 w-4 text-amber-300" />
-              <span className="text-xs font-semibold text-zinc-200">
-                סגנון כתוביות ויראליות (אזור בטוח ל-YouTube Shorts):
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {CAPTION_STYLES.map((st) => {
-                const active = captionStyle === st.id;
-                return (
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                    <Music className="h-3.5 w-3.5 text-purple-300" />
+                    <span>מוזיקת רקע (Audio Ducking אוטומטי):</span>
+                  </div>
                   <button
-                    key={st.id}
                     type="button"
                     disabled={isExporting}
-                    onClick={() => setCaptionStyle(st.id)}
-                    className={`flex flex-col rounded-xl border px-3 py-2 text-right transition-all cursor-pointer ${
-                      active
-                        ? 'border-amber-300/70 bg-amber-500/15 shadow-sm shadow-amber-500/10'
-                        : 'border-white/10 bg-zinc-900/60 hover:border-white/25'
+                    onClick={() => setSfxEnabled((v) => !v)}
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                      sfxEnabled
+                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/10 bg-white/5 text-zinc-400'
                     }`}
                   >
-                    <span
-                      dir="ltr"
-                      className={`text-right text-xs font-bold ${
-                        active ? 'text-amber-200' : 'text-zinc-100'
-                      }`}
-                    >
-                      {st.label}
-                    </span>
-                    <span className="mt-0.5 text-[11px] text-zinc-400">
-                      {st.description}
-                    </span>
+                    Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                </div>
 
-          {/* Compact Audio Mixer Controls */}
-          <div className="rounded-xl border border-purple-400/20 bg-slate-950/65 p-3.5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="h-4 w-4 text-purple-300" />
-                <span className="text-xs font-semibold text-zinc-200">
-                  מיקסר אודיו מקצועי (Audio Ducking אוטומטי):
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() => setSfxEnabled((v) => !v)}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  sfxEnabled
-                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                    : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                אפקטי Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
-              </button>
-            </div>
-
-            {/* Music Moods */}
-            <div>
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
-                <Music className="h-3 w-3 text-cyan-300" />
-                <span>מוזיקת רקע ללא זכויות יוצרים:</span>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {MUSIC_MOODS.map((m) => {
-                  const active = musicMood === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={isExporting}
-                      onClick={() => setMusicMood(m.id)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-center transition-all cursor-pointer ${
-                        active
-                          ? 'border-purple-400/70 bg-purple-500/20 text-purple-100'
-                          : 'border-white/10 bg-zinc-900/60 text-zinc-300 hover:border-white/25'
-                      }`}
-                    >
-                      <span dir="ltr" className="block text-[11px] font-bold">
-                        {m.label}
-                      </span>
-                      <span className="mt-0.5 block text-[10px] text-zinc-400">
-                        {m.description}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Speed & Volume Sliders */}
-            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 sm:items-end">
-              {/* Narration Speed */}
-              <div>
-                <span className="mb-1.5 block text-[11px] text-zinc-400">
-                  מהירות קריינות ({effectiveDurationSec}s):
-                </span>
-                <div className="flex gap-1">
-                  {NARRATION_SPEEDS.map((spd) => {
-                    const active = narrationSpeed === spd;
+                <div className="grid grid-cols-2 gap-2">
+                  {MUSIC_MOODS.map((m) => {
+                    const active = musicMood === m.id;
                     return (
                       <button
-                        key={spd}
+                        key={m.id}
                         type="button"
-                        dir="ltr"
                         disabled={isExporting}
-                        onClick={() => {
-                          setNarrationSpeed(spd);
-                          setCurrentTime(0);
-                          if (isPlaying) {
-                            setIsPlaying(false);
-                            stopAllAudio();
-                          }
-                        }}
-                        className={`flex-1 rounded-lg border py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                        onClick={() => setMusicMood(m.id)}
+                        className={`rounded-xl border px-3 py-2.5 text-right transition-all cursor-pointer ${
                           active
-                            ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
-                            : 'border-white/10 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200'
+                            ? 'border-purple-400/70 bg-purple-500/20 text-purple-100'
+                            : 'border-white/10 bg-zinc-900/60 text-zinc-300 hover:border-white/25'
                         }`}
                       >
-                        {spd}x
+                        <span dir="ltr" className="block text-right text-xs font-bold">
+                          {m.label}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-zinc-400">
+                          {m.description}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Music Volume */}
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>עוצמת מוזיקה</span>
-                  <span className="font-mono text-zinc-200">
-                    {Math.round(musicVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={musicVolume}
-                  disabled={isExporting || musicMood === 'voice_only'}
-                  onChange={(e) => setMusicVolume(Number(e.target.value))}
-                  aria-label="עוצמת מוזיקת רקע"
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-purple-400 disabled:opacity-40"
-                />
-              </div>
-
-              {/* Voice Volume */}
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>עוצמת קריינות</span>
-                  <span className="font-mono text-zinc-200">
-                    {Math.round(voiceVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={1.4}
-                  step={0.05}
-                  value={voiceVolume}
-                  disabled={isExporting}
-                  onChange={(e) => setVoiceVolume(Number(e.target.value))}
-                  aria-label="עוצמת קריינות"
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-cyan-400 disabled:opacity-40"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Retention Score (Viral & Shorts Pace Meter) */}
-          <div className="rounded-xl border border-amber-400/25 bg-gradient-to-l from-amber-500/8 via-slate-950/80 to-cyan-500/8 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 font-mono text-sm font-black text-amber-200">
-                  {retention.totalScore}
-                </div>
+              <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3 sm:items-end">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <Gauge className="h-4 w-4 text-amber-300" />
-                    <h3 className="text-sm font-bold text-white">
-                      מדד ויראליות ושימור צפיות ({retention.grade})
-                    </h3>
+                  <span className="mb-1.5 block text-[11px] text-zinc-400">
+                    מהירות קריינות ({effectiveDurationSec}s):
+                  </span>
+                  <div className="flex gap-1">
+                    {NARRATION_SPEEDS.map((spd) => {
+                      const active = narrationSpeed === spd;
+                      return (
+                        <button
+                          key={spd}
+                          type="button"
+                          dir="ltr"
+                          disabled={isExporting}
+                          onClick={() => {
+                            setNarrationSpeed(spd);
+                            setCurrentTime(0);
+                            if (isPlaying) {
+                              setIsPlaying(false);
+                              stopAllAudio();
+                            }
+                          }}
+                          className={`flex-1 rounded-lg border py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+                              : 'border-white/10 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {spd}x
+                        </button>
+                      );
+                    })}
                   </div>
-                  <p className="text-[11px] text-zinc-400">
-                    קצב: <span className="font-mono text-zinc-200">{retention.wordsPerSec}</span> מילים/שנ׳ (יעד 2.6–3.2) · אורך: <span className="font-mono text-zinc-200">{retention.effectiveDurationSec}s</span>
-                  </p>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>עוצמת מוזיקה</span>
+                    <span className="font-mono text-zinc-200">
+                      {Math.round(musicVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={musicVolume}
+                    disabled={isExporting || musicMood === 'voice_only'}
+                    onChange={(e) => setMusicVolume(Number(e.target.value))}
+                    aria-label="עוצמת מוזיקת רקע"
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-purple-400 disabled:opacity-40"
+                  />
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>עוצמת קריינות</span>
+                    <span className="font-mono text-zinc-200">
+                      {Math.round(voiceVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={1.4}
+                    step={0.05}
+                    value={voiceVolume}
+                    disabled={isExporting}
+                    onChange={(e) => setVoiceVolume(Number(e.target.value))}
+                    aria-label="עוצמת קריינות"
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-cyan-400 disabled:opacity-40"
+                  />
                 </div>
               </div>
-
-              <button
-                type="button"
-                id="auto-optimize-btn"
-                disabled={isExporting}
-                onClick={handleAutoOptimize}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-400/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition-colors hover:bg-amber-400/30 disabled:opacity-50 cursor-pointer"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                <span>שפר Hook וקצב אוטומטית</span>
-              </button>
             </div>
+          )}
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  retention.totalScore >= 85
-                    ? 'bg-gradient-to-l from-emerald-400 to-cyan-400'
-                    : retention.totalScore >= 65
-                      ? 'bg-gradient-to-l from-amber-400 to-cyan-400'
-                      : 'bg-gradient-to-l from-rose-400 to-amber-400'
-                }`}
-                style={{ width: `${retention.totalScore}%` }}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
-                <span className="block text-zinc-400">Hook</span>
-                <span className="font-mono font-bold text-cyan-200">{retention.hookScore}/30</span>
-              </div>
-              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
-                <span className="block text-zinc-400">קצב מילים</span>
-                <span className="font-mono font-bold text-purple-200">{retention.paceScore}/25</span>
-              </div>
-              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
-                <span className="block text-zinc-400">אורך Shorts</span>
-                <span className="font-mono font-bold text-amber-200">{retention.durationScore}/25</span>
-              </div>
-              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
-                <span className="block text-zinc-400">סיום Loop</span>
-                <span className="font-mono font-bold text-emerald-200">{retention.loopScore}/20</span>
-              </div>
-            </div>
-
-            <ul className="space-y-1 text-[11px] leading-relaxed text-zinc-300">
-              {retention.tipsHebrew.map((tip) => (
-                <li key={tip} className="flex items-start gap-1.5">
-                  <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
-                  <span>{tip}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Quick Scene Editor & Script Breakdown */}
-          <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-cyan-300" />
-                <h3 className="text-sm font-bold text-white">
-                  עורך סצנות מהיר ({effectiveDurationSec} שנ׳ ב-{narrationSpeed}x · לחצו על סצנה לעריכה)
-                </h3>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={handleResetScript}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50 cursor-pointer"
-                >
-                  <Undo2 className="h-3 w-3" />
-                  <span>אפס לתסריט המקורי</span>
-                </button>
-                <CopyButton
-                  text={shortData.fullScriptEnglish}
-                  label="העתק תסריט באנגלית"
-                  size="xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {shortData.scenes.map((scene) => {
-                const isEditing = editingSceneNumber === scene.sceneNumber;
-                const defaultIcon: SceneIconType =
-                  scene.sceneNumber === 1
-                    ? 'lightning'
-                    : scene.sceneNumber === 2
-                      ? 'radar'
-                      : scene.sceneNumber === 3
-                        ? 'prism'
-                        : 'loop';
-
-                return (
-                  <div
-                    key={scene.sceneNumber}
-                    className={`rounded-lg border p-3 transition-colors ${
-                      isEditing
-                        ? 'border-cyan-400/60 bg-cyan-500/8 sm:col-span-2'
-                        : 'border-white/8 bg-black/35 hover:border-white/20'
-                    }`}
-                  >
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-                      <span dir="ltr" className="font-semibold text-cyan-300">
-                        {scene.label}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono">{scene.durationSec}s</span>
-                        <button
-                          type="button"
-                          disabled={isExporting}
-                          onClick={() =>
-                            setEditingSceneNumber(isEditing ? null : scene.sceneNumber)
-                          }
-                          className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-zinc-200 hover:border-cyan-400/40 hover:text-cyan-100 cursor-pointer"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>{isEditing ? 'סגור' : 'ערוך'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {isEditing ? (
-                      <div className="mt-2 space-y-2.5">
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          <div>
-                            <label className="mb-1 block text-[10px] text-zinc-400">
-                              כותרת סצנה קצרה
-                            </label>
-                            <input
-                              type="text"
-                              dir="ltr"
-                              value={scene.label}
-                              onChange={(e) =>
-                                handleUpdateScene(scene.sceneNumber, { label: e.target.value })
-                              }
-                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="mb-1 block text-[10px] text-zinc-400">
-                              אייקון וקטורי
-                            </label>
-                            <select
-                              value={scene.iconType ?? defaultIcon}
-                              onChange={(e) =>
-                                handleUpdateScene(scene.sceneNumber, {
-                                  iconType: e.target.value as SceneIconType,
-                                })
-                              }
-                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
-                            >
-                              {SCENE_ICON_OPTIONS.map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div>
-                            <label className="mb-1 block text-[10px] text-zinc-400">
-                              משך סצנה (שניות)
-                            </label>
-                            <input
-                              type="number"
-                              min={1.5}
-                              max={20}
-                              step={0.2}
-                              value={scene.durationSec}
-                              onChange={(e) =>
-                                handleUpdateScene(scene.sceneNumber, {
-                                  durationSec: Number(e.target.value),
-                                })
-                              }
-                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400/60 focus:outline-none"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="mb-1 block text-[10px] text-zinc-400">
-                            טקסט באנגלית (מתעדכן מיידית ב-Canvas)
-                          </label>
-                          <textarea
-                            rows={2}
-                            dir="ltr"
-                            value={scene.text}
-                            onChange={(e) =>
-                              handleUpdateScene(scene.sceneNumber, { text: e.target.value })
-                            }
-                            className="w-full rounded-lg border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs leading-relaxed text-white focus:border-cyan-400/60 focus:outline-none"
-                          />
-                        </div>
-                      </div>
-                    ) : (
-                      <p
-                        dir="ltr"
-                        onClick={() => !isExporting && setEditingSceneNumber(scene.sceneNumber)}
-                        className="cursor-pointer text-left text-xs leading-relaxed text-zinc-100"
-                      >
-                        {scene.text}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Export / Download Controls + Thumbnail PNG */}
-          <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/8 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* TAB 3: CAPTION STYLE & VISUAL SAFE ZONE */}
+          {activeTab === 'style' && (
+            <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-4">
               <div>
-                <h3 className="text-sm font-bold text-emerald-100">
-                  ייצוא HD והורדה ישירה (1080×1920 · 8Mbps)
+                <h3 className="text-sm font-bold text-white">
+                  סגנון כתוביות ויראליות
                 </h3>
-                <p className="text-xs text-zinc-300">
-                  וידאו חד ל-YouTube Shorts עם אודיו 192kbps, קריינות אנגלית מוטמעת ומוזיקת רקע עדינה.
+                <p className="mt-0.5 text-xs text-zinc-400">
+                  כל הסגנונות ממוקמים אוטומטית באזור הבטוח של YouTube Shorts.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {CAPTION_STYLES.map((st) => {
+                  const active = captionStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => setCaptionStyle(st.id)}
+                      className={`flex flex-col rounded-xl border p-3.5 text-right transition-all cursor-pointer ${
+                        active
+                          ? 'border-amber-300/70 bg-amber-500/15 shadow-sm shadow-amber-500/10'
+                          : 'border-white/10 bg-zinc-900/60 hover:border-white/25'
+                      }`}
+                    >
+                      <span
+                        dir="ltr"
+                        className={`text-right text-sm font-bold ${
+                          active ? 'text-amber-200' : 'text-zinc-100'
+                        }`}
+                      >
+                        {st.label}
+                      </span>
+                      <span className="mt-1 text-xs text-zinc-400">{st.description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-black/35 p-3">
+                <span className="text-xs text-zinc-300">
+                  רוצים לוודא שכפתורי הלייק והכותרת ביוטיוב לא מסתירים את הטקסט?
+                </span>
                 <button
                   type="button"
-                  id="download-thumbnail-btn"
-                  disabled={isExporting}
-                  onClick={handleDownloadThumbnail}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-2.5 text-xs font-bold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                  onClick={() => setShowSafeZone((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    showSafeZone
+                      ? 'border-rose-400/60 bg-rose-500/20 text-rose-100'
+                      : 'border-white/15 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                  }`}
                 >
-                  <ImageDown className="h-4 w-4" />
-                  <span>הורד Thumbnail PNG</span>
-                </button>
-                <button
-                  type="button"
-                  id="export-video-btn"
-                  disabled={isExporting}
-                  onClick={handleExportVideo}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-                >
-                  {isExporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  <span>{isExporting ? 'מייצא HD...' : 'הורד וידאו מוכן'}</span>
+                  {showSafeZone ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  <span>{showSafeZone ? 'הסתר Safe Zone' : 'הצג Safe Zone'}</span>
                 </button>
               </div>
             </div>
+          )}
 
-            {(isExporting || exportProgress > 0 || exportStatus) && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-emerald-200">
-                  <span>{exportStatus}</span>
-                  <span className="font-mono">{exportProgress}%</span>
+          {/* TAB 4: YOUTUBE SHORTS UPLOAD & SRT */}
+          {activeTab === 'export' && (
+            <div className="rounded-xl border border-rose-400/25 bg-rose-500/6 p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Video className="h-4 w-4 text-rose-400" />
+                  <h3 className="text-sm font-bold text-white">
+                    חבילת העלאה ו-SEO ל-YouTube Shorts
+                  </h3>
                 </div>
-                {isExporting || exportProgress > 0 ? (
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/50">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
-                      style={{ width: `${exportProgress}%` }}
-                    />
+                <button
+                  type="button"
+                  id="download-srt-tab-btn"
+                  onClick={handleDownloadSrt}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>הורד כתוביות .SRT</span>
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-[10px] text-zinc-400">כותרת ויראלית (EN)</span>
+                    <p dir="ltr" className="truncate text-left text-xs font-semibold text-white">
+                      {shortData.youtubeTitle}
+                    </p>
                   </div>
-                ) : null}
-              </div>
-            )}
-          </div>
-
-          {/* Ready for YouTube Shorts Upload Card */}
-          <div className="rounded-xl border border-rose-400/25 bg-rose-500/6 p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <Video className="h-4 w-4 text-rose-400" />
-              <h3 className="text-sm font-bold text-white">
-                מוכן להעלאה ל-YouTube Shorts
-              </h3>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <span className="block text-[10px] text-zinc-400">כותרת ויראלית (EN)</span>
-                  <p dir="ltr" className="truncate text-left text-xs font-semibold text-white">
-                    {shortData.youtubeTitle}
-                  </p>
+                  <CopyButton text={shortData.youtubeTitle} label="העתק" size="xs" />
                 </div>
-                <CopyButton text={shortData.youtubeTitle} label="העתק כותרת" size="xs" />
-              </div>
 
-              <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <span className="block text-[10px] text-zinc-400">תיאור קצר (EN)</span>
-                  <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-200">
-                    {shortData.youtubeDescription}
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-[10px] text-zinc-400">תיאור קצר (EN)</span>
+                    <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-200">
+                      {shortData.youtubeDescription}
+                    </p>
+                  </div>
+                  <CopyButton text={shortData.youtubeDescription} label="העתק" size="xs" />
                 </div>
-                <CopyButton
-                  text={shortData.youtubeDescription}
-                  label="העתק תיאור"
-                  size="xs"
-                />
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2">
-                <div dir="ltr" className="min-w-0 flex-1 text-left font-mono text-xs text-cyan-200">
-                  {shortData.youtubeHashtags.join(' ')}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
+                  <div dir="ltr" className="min-w-0 flex-1 text-left font-mono text-xs text-cyan-200">
+                    {shortData.youtubeHashtags.join(' ')}
+                  </div>
+                  <CopyButton
+                    text={shortData.youtubeHashtags.join(' ')}
+                    label="העתק Hashtags"
+                    size="xs"
+                  />
                 </div>
-                <CopyButton
-                  text={shortData.youtubeHashtags.join(' ')}
-                  label="העתק Hashtags"
-                  size="xs"
-                />
               </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* 9:16 Vertical Phone Preview */}
+        {/* STICKY 9:16 VERTICAL PREVIEW + DIRECT EXPORT BAR */}
         <div className="flex flex-col items-center lg:sticky lg:top-24">
           <div className="relative w-full max-w-[300px] overflow-hidden rounded-[2rem] border-4 border-zinc-800 bg-slate-950 shadow-2xl shadow-cyan-500/10">
             <canvas
@@ -1338,15 +1390,18 @@ export function OneClickShortStudio() {
               height={CANVAS_H}
               className="block aspect-[9/16] w-full bg-slate-950"
             />
+            {showSafeZone && (
+              <ShortsSafeZoneOverlay title={shortData.youtubeTitle} />
+            )}
           </div>
 
-          {/* Player Controls */}
-          <div className="mt-3.5 flex items-center gap-2">
+          {/* Preview Playback + Safe Zone Toggle */}
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleTogglePlay()}
               disabled={isExporting}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
             >
               {isPlaying ? (
                 <>
@@ -1356,7 +1411,7 @@ export function OneClickShortStudio() {
               ) : (
                 <>
                   <Play className="h-3.5 w-3.5 text-emerald-300" />
-                  <span>נגן תצוגה מקדימה</span>
+                  <span>נגן</span>
                 </>
               )}
             </button>
@@ -1366,6 +1421,7 @@ export function OneClickShortStudio() {
               onClick={() => void handleReplay()}
               disabled={isExporting}
               aria-label="נגן מההתחלה"
+              title="נגן מההתחלה"
               className="rounded-xl border border-white/15 bg-zinc-900 p-2 text-zinc-200 transition-colors hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -1378,6 +1434,7 @@ export function OneClickShortStudio() {
                 setSoundEnabled((v) => !v);
               }}
               aria-label={soundEnabled ? 'השתק אודיו' : 'הפעל אודיו'}
+              title={soundEnabled ? 'השתק אודיו' : 'הפעל אודיו'}
               className="rounded-xl border border-white/15 bg-zinc-900 p-2 text-zinc-200 transition-colors hover:bg-zinc-800 cursor-pointer"
             >
               {soundEnabled ? (
@@ -1386,6 +1443,91 @@ export function OneClickShortStudio() {
                 <VolumeX className="h-3.5 w-3.5 text-zinc-500" />
               )}
             </button>
+
+            <button
+              type="button"
+              id="toggle-safe-zone-btn"
+              onClick={() => setShowSafeZone((v) => !v)}
+              title="תצוגת Safe Zone (לא מיוצאת לווידאו)"
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
+                showSafeZone
+                  ? 'border-rose-400/60 bg-rose-500/20 text-rose-100'
+                  : 'border-white/15 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              {showSafeZone ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>Safe Zone</span>
+            </button>
+          </div>
+
+          {/* Direct Export Actions Card */}
+          <div className="mt-3.5 w-full max-w-[320px] rounded-xl border border-emerald-400/25 bg-emerald-500/8 p-3 space-y-2.5">
+            <button
+              type="button"
+              id="export-video-btn"
+              disabled={isExporting}
+              onClick={handleExportVideo}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            >
+              {isExporting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>{isExporting ? `מייצא... ${exportProgress}%` : 'הורד וידאו מוכן (HD)'}</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                id="download-thumbnail-btn"
+                disabled={isExporting}
+                onClick={handleDownloadThumbnail}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-2 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/22 disabled:opacity-50 cursor-pointer"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                <span>Thumbnail PNG</span>
+              </button>
+              <button
+                type="button"
+                id="download-srt-btn"
+                disabled={isExporting}
+                onClick={handleDownloadSrt}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 text-amber-300" />
+                <span>כתוביות SRT</span>
+              </button>
+            </div>
+
+            {(isExporting || exportProgress > 0) && (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
+                  style={{ width: `${exportProgress}%` }}
+                />
+              </div>
+            )}
+
+            {exportStatus && (
+              <p className="text-center text-[11px] text-emerald-200">{exportStatus}</p>
+            )}
+
+            {lastExportMeta && (
+              <div
+                dir="ltr"
+                className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-emerald-400/30 bg-black/40 px-2.5 py-1.5 font-mono text-[10px] text-emerald-100"
+              >
+                <CheckCircle2 className="h-3 w-3 text-emerald-300" />
+                <span>{lastExportMeta.resolution}</span>
+                <span>·</span>
+                <span>
+                  {lastExportMeta.format} ({lastExportMeta.codecLabel})
+                </span>
+                <span>·</span>
+                <span>{lastExportMeta.sizeLabel}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1406,7 +1548,7 @@ export function OneClickShortStudio() {
 
         {recentShorts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/12 bg-slate-950/40 px-4 py-5 text-center text-xs text-zinc-500">
-            עדיין לא נוצרו סרטונים. לחצו על &quot;צור סרטון בלחיצה אחת&quot; או &quot;הפתע אותי&quot; כדי לשמור כאן אוטומטית.
+            עדיין לא נוצרו סרטונים. לחצו על &quot;Generate Full English Short&quot; או &quot;הפתע אותי&quot; כדי לשמור כאן אוטומטית.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

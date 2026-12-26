@@ -655,3 +655,37 @@ export function autoOptimizeShort(short: OneClickShortData): {
   };
 }
 
+function formatSrtTimestamp(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = Math.floor(safe % 60);
+  const ms = Math.round((safe - Math.floor(safe)) * 1000);
+  const clampedMs = Math.min(999, ms);
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(
+    seconds
+  ).padStart(2, '0')},${String(clampedMs).padStart(3, '0')}`;
+}
+
+export function buildSrtSubtitles(
+  short: OneClickShortData,
+  speed = 1.0
+): string {
+  const safeSpeed = Math.max(0.5, speed);
+  let cursor = 0;
+  const blocks: string[] = [];
+
+  short.scenes.forEach((scene, idx) => {
+    const scaledDur = scene.durationSec / safeSpeed;
+    const start = cursor;
+    const end = cursor + scaledDur;
+    cursor = end;
+    blocks.push(
+      `${idx + 1}\n${formatSrtTimestamp(start)} --> ${formatSrtTimestamp(end)}\n${scene.text.trim()}\n`
+    );
+  });
+
+  return blocks.join('\n');
+}
+
+
