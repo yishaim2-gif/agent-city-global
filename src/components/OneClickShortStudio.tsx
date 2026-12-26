@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  ImageDown,
   Loader2,
   Mic,
   Pause,
@@ -10,6 +11,7 @@ import {
   RotateCcw,
   Shuffle,
   Sparkles,
+  Type,
   Volume2,
   VolumeX,
   Wand2,
@@ -22,14 +24,20 @@ import {
   ONE_CLICK_PRESETS,
   VIRAL_CATEGORIES,
   type OneClickShortData,
-  type ShortScene,
   type ViralCategory,
 } from '@/lib/one-click-short';
+import {
+  CANVAS_H,
+  CANVAS_W,
+  CAPTION_STYLES,
+  createSceneVisualState,
+  drawShortFrame,
+  drawThumbnailFrame,
+  type CaptionStyleId,
+  type SceneVisualState,
+} from '@/lib/short-canvas-renderer';
 import { loadStudioSettings } from '@/lib/storage';
 import { CopyButton } from './CopyButton';
-
-const CANVAS_W = 720;
-const CANVAS_H = 1280;
 
 const VOICES = [
   { id: 'christopher', label: 'Christopher (גברי אנרגטי)' },
@@ -40,169 +48,8 @@ const VOICES = [
 
 type VoiceId = (typeof VOICES)[number]['id'];
 
-interface Particle {
-  x: number;
-  y: number;
-  r: number;
-  speedY: number;
-  speedX: number;
-  alpha: number;
-}
-
-function createParticles(count: number): Particle[] {
-  const list: Particle[] = [];
-  for (let i = 0; i < count; i += 1) {
-    list.push({
-      x: Math.random() * CANVAS_W,
-      y: Math.random() * CANVAS_H,
-      r: 1.5 + Math.random() * 4,
-      speedY: -22 - Math.random() * 48,
-      speedX: (Math.random() - 0.5) * 18,
-      alpha: 0.2 + Math.random() * 0.55,
-    });
-  }
-  return list;
-}
-
-function getSceneAtTime(scenes: ShortScene[], timeSec: number): ShortScene {
-  let acc = 0;
-  for (const scene of scenes) {
-    acc += scene.durationSec;
-    if (timeSec <= acc) return scene;
-  }
-  return scenes[scenes.length - 1];
-}
-
-function drawShortFrame(
-  ctx: CanvasRenderingContext2D,
-  short: OneClickShortData,
-  timeSec: number,
-  particles: Particle[]
-) {
-  const scene = getSceneAtTime(short.scenes, timeSec);
-  const progress = Math.min(1, Math.max(0, timeSec / short.totalDurationSec));
-
-  // 1. Smooth animated vertical 9:16 gradient background
-  const grad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-  grad.addColorStop(0, scene.bgStart);
-  grad.addColorStop(0.55, scene.bgEnd);
-  grad.addColorStop(1, '#020617');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-  // 2. Pulsing kinetic energy orb behind text
-  const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.2);
-  const orbRadius = 210 + pulse * 55;
-  const orbGrad = ctx.createRadialGradient(
-    CANVAS_W / 2,
-    CANVAS_H * 0.48,
-    20,
-    CANVAS_W / 2,
-    CANVAS_H * 0.48,
-    orbRadius
-  );
-  orbGrad.addColorStop(0, `${scene.accentHex}44`);
-  orbGrad.addColorStop(0.6, `${scene.accentHex}14`);
-  orbGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = orbGrad;
-  ctx.beginPath();
-  ctx.arc(CANVAS_W / 2, CANVAS_H * 0.48, orbRadius, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 3. Smooth floating particles
-  for (const p of particles) {
-    const py = (((p.y + timeSec * p.speedY) % CANVAS_H) + CANVAS_H) % CANVAS_H;
-    const px = (((p.x + timeSec * p.speedX) % CANVAS_W) + CANVAS_W) % CANVAS_W;
-    ctx.fillStyle = scene.accentHex;
-    ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(timeSec * 2 + p.x));
-    ctx.beginPath();
-    ctx.arc(px, py, p.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // 4. Top progress bar
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(36, 44, CANVAS_W - 72, 8);
-  ctx.fillStyle = scene.accentHex;
-  ctx.fillRect(36, 44, (CANVAS_W - 72) * progress, 8);
-
-  // 5. Top badge (Hook / Pattern Interrupt / Loop)
-  ctx.font = '700 22px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(255,255,255,0.8)';
-  ctx.fillText(scene.label, CANVAS_W / 2, 104);
-
-  // 6. Dynamic word-by-word highlighted subtitles
-  const sceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
-  const maxWidth = CANVAS_W - 108;
-  ctx.font = '800 48px Inter, system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-
-  const lines: Array<typeof sceneWords> = [];
-  let currentLine: typeof sceneWords = [];
-  let currentWidth = 0;
-  const spaceW = ctx.measureText(' ').width;
-
-  for (const w of sceneWords) {
-    const wWidth = ctx.measureText(w.word).width;
-    if (currentLine.length > 0 && currentWidth + spaceW + wWidth > maxWidth) {
-      lines.push(currentLine);
-      currentLine = [w];
-      currentWidth = wWidth;
-    } else {
-      currentLine.push(w);
-      currentWidth += (currentLine.length > 1 ? spaceW : 0) + wWidth;
-    }
-  }
-  if (currentLine.length > 0) lines.push(currentLine);
-
-  const lineHeight = 68;
-  const blockHeight = lines.length * lineHeight;
-  const startY = CANVAS_H * 0.5 - blockHeight / 2 + lineHeight / 2;
-
-  lines.forEach((line, lineIdx) => {
-    const lineText = line.map((w) => w.word).join(' ');
-    const totalLineWidth = ctx.measureText(lineText).width;
-    let cursorX = CANVAS_W / 2 - totalLineWidth / 2;
-    const y = startY + lineIdx * lineHeight;
-
-    for (const w of line) {
-      const wWidth = ctx.measureText(w.word).width;
-      const isActive = timeSec >= w.startSec && timeSec <= w.endSec;
-      const isSpoken = timeSec > w.endSec;
-
-      if (isActive) {
-        ctx.fillStyle = scene.accentHex;
-        const padX = 12;
-        const padY = 28;
-        ctx.beginPath();
-        ctx.roundRect(cursorX - padX, y - padY, wWidth + padX * 2, padY * 2, 14);
-        ctx.fill();
-
-        ctx.fillStyle = '#020617';
-        ctx.textAlign = 'left';
-        ctx.fillText(w.word, cursorX, y);
-      } else {
-        ctx.fillStyle = isSpoken
-          ? '#ffffff'
-          : w.isPowerWord
-            ? '#fde047'
-            : 'rgba(255,255,255,0.48)';
-        ctx.textAlign = 'left';
-        ctx.fillText(w.word, cursorX, y);
-      }
-
-      cursorX += wWidth + spaceW;
-    }
-  });
-
-  // 7. Bottom watermark
-  ctx.textAlign = 'center';
-  ctx.font = '600 22px Inter, system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fillText('9:16 VIRAL SHORT · AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 64);
-}
+const VIDEO_BITS_PER_SECOND = 8_000_000; // 8 Mbps crisp HD for YouTube Shorts
+const AUDIO_BITS_PER_SECOND = 192_000; // 192 kbps clean narration audio
 
 export function OneClickShortStudio() {
   const [selectedCategory, setSelectedCategory] = useState<ViralCategory>(
@@ -210,6 +57,7 @@ export function OneClickShortStudio() {
   );
   const [topicInput, setTopicInput] = useState(ONE_CLICK_PRESETS[0].topicEnglish);
   const [voice, setVoice] = useState<VoiceId>('christopher');
+  const [captionStyle, setCaptionStyle] = useState<CaptionStyleId>('hormozi');
   const [shortData, setShortData] = useState<OneClickShortData>(() =>
     buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
   );
@@ -225,7 +73,7 @@ export function OneClickShortStudio() {
   const [exportStatus, setExportStatus] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const particlesRef = useRef<Particle[]>(createParticles(28));
+  const visualStateRef = useRef<SceneVisualState>(createSceneVisualState());
   const rafRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(0);
 
@@ -334,7 +182,6 @@ export function OneClickShortStudio() {
           voiceGain.connect(target);
           voiceSource.start(0, Math.max(0, offsetSec));
         } else if (!destinationNode && 'speechSynthesis' in window) {
-          // Live preview fallback if TTS network failed
           const u = new SpeechSynthesisUtterance(shortData.fullScriptEnglish);
           u.lang = 'en-US';
           u.rate = 1.06;
@@ -347,14 +194,14 @@ export function OneClickShortStudio() {
     [shortData.fullScriptEnglish, soundEnabled, stopAllAudio]
   );
 
-  // Render current frame whenever shortData or currentTime changes
+  // Render current frame whenever shortData, currentTime, or captionStyle changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawShortFrame(ctx, shortData, currentTime, particlesRef.current);
-  }, [shortData, currentTime]);
+    drawShortFrame(ctx, shortData, currentTime, visualStateRef.current, captionStyle);
+  }, [shortData, currentTime, captionStyle]);
 
   // Playback animation loop
   useEffect(() => {
@@ -469,6 +316,36 @@ export function OneClickShortStudio() {
     void startMixedAudio(null, 0);
   }, [fetchTtsBuffer, shortData.fullScriptEnglish, startMixedAudio, stopAllAudio, voice]);
 
+  const handleDownloadThumbnail = useCallback(() => {
+    const offscreen = document.createElement('canvas');
+    offscreen.width = CANVAS_W;
+    offscreen.height = CANVAS_H;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) return;
+
+    drawThumbnailFrame(ctx, shortData, visualStateRef.current, captionStyle);
+
+    const slug =
+      shortData.topic
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 32) || 'viral-short';
+
+    offscreen.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}-thumbnail-1080x1920.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setExportStatus('תמונת ה-Thumbnail (PNG 1080x1920) הורדה בהצלחה!');
+    }, 'image/png');
+  }, [captionStyle, shortData]);
+
   const handleExportVideo = useCallback(async () => {
     if (isExporting) return;
     const canvas = canvasRef.current;
@@ -481,7 +358,7 @@ export function OneClickShortStudio() {
     setIsPlaying(false);
     setIsExporting(true);
     setExportProgress(0);
-    setExportStatus('מכין קריינות ואודיו להטמעה...');
+    setExportStatus('מכין קריינות ואודיו להטמעה באיכות HD...');
 
     // Ensure real TTS buffer is ready before recording
     let rawBuf = ttsArrayBufferRef.current;
@@ -559,9 +436,20 @@ export function OneClickShortStudio() {
     const selectedMime =
       mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
 
-    const recorder = selectedMime
-      ? new MediaRecorder(combinedStream, { mimeType: selectedMime })
-      : new MediaRecorder(combinedStream);
+    const recorderOptions: MediaRecorderOptions = {
+      videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+      audioBitsPerSecond: AUDIO_BITS_PER_SECOND,
+      ...(selectedMime ? { mimeType: selectedMime } : {}),
+    };
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(combinedStream, recorderOptions);
+    } catch {
+      recorder = selectedMime
+        ? new MediaRecorder(combinedStream, { mimeType: selectedMime })
+        : new MediaRecorder(combinedStream);
+    }
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
@@ -586,14 +474,14 @@ export function OneClickShortStudio() {
           .replace(/^-|-$/g, '')
           .slice(0, 32) || 'viral-short';
       a.href = url;
-      a.download = `${slug}-9x16.${ext}`;
+      a.download = `${slug}-1080x1920.${ext}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
 
       setExportProgress(100);
-      setExportStatus(`הווידאו הורד בהצלחה עם קריינות באנגלית (${ext.toUpperCase()})!`);
+      setExportStatus(`הווידאו הורד באיכות 1080x1920 8Mbps (${ext.toUpperCase()})!`);
       setIsExporting(false);
     };
 
@@ -604,12 +492,12 @@ export function OneClickShortStudio() {
     const renderExportFrame = (now: number) => {
       const elapsedMs = now - startMs;
       const tSec = Math.min(shortData.totalDurationSec, elapsedMs / 1000);
-      drawShortFrame(ctx, shortData, tSec, particlesRef.current);
+      drawShortFrame(ctx, shortData, tSec, visualStateRef.current, captionStyle);
       setCurrentTime(tSec);
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
       setExportProgress(pct);
-      setExportStatus(`מייצא וידאו 9:16 עם קריינות... ${pct}%`);
+      setExportStatus(`מייצא וידאו 1080x1920 (8Mbps)... ${pct}%`);
 
       if (elapsedMs < totalMs) {
         requestAnimationFrame(renderExportFrame);
@@ -619,7 +507,7 @@ export function OneClickShortStudio() {
     };
 
     requestAnimationFrame(renderExportFrame);
-  }, [fetchTtsBuffer, isExporting, shortData, stopAllAudio, voice]);
+  }, [captionStyle, fetchTtsBuffer, isExporting, shortData, stopAllAudio, voice]);
 
   return (
     <section
@@ -630,7 +518,7 @@ export function OneClickShortStudio() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex h-6 items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 text-[11px] font-semibold text-cyan-200">
-              קליק אחד · קריינות מוטמעת
+              1080×1920 · 8Mbps HD
             </span>
             <span className="inline-flex h-6 items-center gap-1 rounded-md border border-purple-400/30 bg-purple-500/15 px-2 text-[11px] font-medium text-purple-200">
               {shortData.source === 'gemini' ? 'תסריט Gemini AI' : 'מנוע ויראלי מובנה'}
@@ -640,7 +528,7 @@ export function OneClickShortStudio() {
             </h2>
           </div>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-            בחרו קטגוריה ונושא (או לחצו &quot;הפתע אותי&quot;) — המערכת מפיקה תסריט לופאבילי, קריינות אנגלית אמיתית מוטמעת בקובץ, כתוביות מילה-אחר-מילה ומוזיקת רקע עדינה.
+            ויזואל קולנועי ייחודי לכל קטגוריה, 3 סגנונות כתוביות ויראליות באזור בטוח ל-YouTube Shorts, קריינות אנגלית מוטמעת ו-Thumbnail PNG להורדה.
           </p>
         </div>
       </div>
@@ -678,7 +566,11 @@ export function OneClickShortStudio() {
                     onClick={() => {
                       setSelectedCategory(cat);
                       const firstInCat = ONE_CLICK_PRESETS.find((p) => p.category === cat);
-                      if (firstInCat) setTopicInput(firstInCat.topicEnglish);
+                      if (firstInCat) {
+                        setTopicInput(firstInCat.topicEnglish);
+                        setShortData(buildSmartFallbackShort(firstInCat.topicEnglish, cat));
+                        ttsArrayBufferRef.current = null;
+                      }
                     }}
                     className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       active
@@ -733,7 +625,13 @@ export function OneClickShortStudio() {
                       key={preset.id}
                       type="button"
                       disabled={isGenerating || isExporting}
-                      onClick={() => setTopicInput(preset.topicEnglish)}
+                      onClick={() => {
+                        setTopicInput(preset.topicEnglish);
+                        setShortData(
+                          buildSmartFallbackShort(preset.topicEnglish, preset.category)
+                        );
+                        ttsArrayBufferRef.current = null;
+                      }}
                       className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                         active
                           ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
@@ -772,6 +670,46 @@ export function OneClickShortStudio() {
             )}
           </div>
 
+          {/* Caption Style Quick Picker */}
+          <div className="rounded-xl border border-white/10 bg-slate-950/65 p-3.5">
+            <div className="mb-2 flex items-center gap-2">
+              <Type className="h-4 w-4 text-amber-300" />
+              <span className="text-xs font-semibold text-zinc-200">
+                סגנון כתוביות ויראליות (אזור בטוח ל-YouTube Shorts):
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {CAPTION_STYLES.map((st) => {
+                const active = captionStyle === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => setCaptionStyle(st.id)}
+                    className={`flex flex-col rounded-xl border px-3 py-2 text-right transition-all cursor-pointer ${
+                      active
+                        ? 'border-amber-300/70 bg-amber-500/15 shadow-sm shadow-amber-500/10'
+                        : 'border-white/10 bg-zinc-900/60 hover:border-white/25'
+                    }`}
+                  >
+                    <span
+                      dir="ltr"
+                      className={`text-right text-xs font-bold ${
+                        active ? 'text-amber-200' : 'text-zinc-100'
+                      }`}
+                    >
+                      {st.label}
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-zinc-400">
+                      {st.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Generated Script & Hook Breakdown */}
           <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -808,45 +746,59 @@ export function OneClickShortStudio() {
             </div>
           </div>
 
-          {/* Export / Download Controls */}
+          {/* Export / Download Controls + Thumbnail PNG */}
           <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/8 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-emerald-100">
-                  ייצוא והורדה ישירה (9:16 + קריינות מוטמעת)
+                  ייצוא HD והורדה ישירה (1080×1920 · 8Mbps)
                 </h3>
                 <p className="text-xs text-zinc-300">
-                  מייצא קובץ וידאו מוכן להעלאה עם קריינות אנגלית אמיתית ומוזיקת רקע עדינה.
+                  וידאו חד ל-YouTube Shorts עם אודיו 192kbps, קריינות אנגלית מוטמעת ומוזיקת רקע עדינה.
                 </p>
               </div>
-              <button
-                type="button"
-                id="export-video-btn"
-                disabled={isExporting}
-                onClick={handleExportVideo}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-              >
-                {isExporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                <span>{isExporting ? 'מייצא וידאו...' : 'הורד וידאו מוכן'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  id="download-thumbnail-btn"
+                  disabled={isExporting}
+                  onClick={handleDownloadThumbnail}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-2.5 text-xs font-bold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                >
+                  <ImageDown className="h-4 w-4" />
+                  <span>הורד Thumbnail PNG</span>
+                </button>
+                <button
+                  type="button"
+                  id="export-video-btn"
+                  disabled={isExporting}
+                  onClick={handleExportVideo}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span>{isExporting ? 'מייצא HD...' : 'הורד וידאו מוכן'}</span>
+                </button>
+              </div>
             </div>
 
-            {(isExporting || exportProgress > 0) && (
+            {(isExporting || exportProgress > 0 || exportStatus) && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-emerald-200">
                   <span>{exportStatus}</span>
                   <span className="font-mono">{exportProgress}%</span>
                 </div>
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/50">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
-                    style={{ width: `${exportProgress}%` }}
-                  />
-                </div>
+                {isExporting || exportProgress > 0 ? (
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-black/50">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
+                      style={{ width: `${exportProgress}%` }}
+                    />
+                  </div>
+                ) : null}
               </div>
             )}
           </div>

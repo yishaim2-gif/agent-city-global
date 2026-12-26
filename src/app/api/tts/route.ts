@@ -22,22 +22,94 @@ async function synthesizeWithEdgeTts(text: string, voiceName: string): Promise<B
   return Buffer.concat(chunks);
 }
 
-async function synthesizeWithGoogleFallback(text: string): Promise<Buffer> {
-  const truncated = text.slice(0, 200);
-  const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
-    truncated
-  )}&tl=en&client=tw-ob`;
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Fallback TTS failed with status ${res.status}`);
+function splitIntoTtsChunks(text: string, maxLen = 180): string[] {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  // Split by sentence boundaries while keeping punctuation
+  const sentences = normalized.match(/[^.!?;:—]+[.!?;:—]*/g) ?? [normalized];
+  const chunks: string[] = [];
+  let current = '';
+
+  const pushWordSafe = (segment: string) => {
+    const words = segment.trim().split(/\s+/).filter(Boolean);
+    let line = '';
+    for (const word of words) {
+      if (!line) {
+        if (word.length > maxLen) {
+          for (let i = 0; i < word.length; i += maxLen) {
+            chunks.push(word.slice(i, i + maxLen));
+          }
+        } else {
+          line = word;
+        }
+      } else if (line.length + 1 + word.length <= maxLen) {
+        line = `${line} ${word}`;
+      } else {
+        chunks.push(line);
+        line = word;
+      }
+    }
+    if (line) chunks.push(line);
+  };
+
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+
+    if (sentence.length > maxLen) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      pushWordSafe(sentence);
+      continue;
+    }
+
+    if (!current) {
+      current = sentence;
+    } else if (current.length + 1 + sentence.length <= maxLen) {
+      current = `${current} ${sentence}`;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
   }
-  const arr = await res.arrayBuffer();
-  return Buffer.from(arr);
+
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+async function synthesizeWithGoogleFallback(text: string): Promise<Buffer> {
+  const chunks = splitIntoTtsChunks(text, 180);
+  if (chunks.length === 0) {
+    throw new Error('No text chunks to synthesize');
+  }
+
+  const buffers: Buffer[] = [];
+  for (const chunk of chunks) {
+    const url = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
+      chunk
+    )}&tl=en&client=tw-ob`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Fallback TTS failed with status ${res.status}`);
+    }
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength > 0) {
+      buffers.push(Buffer.from(arr));
+    }
+  }
+
+  if (buffers.length === 0) {
+    throw new Error('Fallback TTS returned empty audio');
+  }
+  return Buffer.concat(buffers);
 }
 
 export async function POST(req: NextRequest) {

@@ -1,0 +1,755 @@
+import type { OneClickShortData, ShortScene, ViralCategory } from '@/lib/one-click-short';
+
+export const CANVAS_W = 1080;
+export const CANVAS_H = 1920;
+
+export type CaptionStyleId = 'hormozi' | 'neon' | 'minimal';
+
+export interface CaptionStyleOption {
+  id: CaptionStyleId;
+  label: string;
+  description: string;
+}
+
+export const CAPTION_STYLES: CaptionStyleOption[] = [
+  {
+    id: 'hormozi',
+    label: 'Hormozi Bold',
+    description: 'צהוב-לבן בולט עם קפיצת Pop',
+  },
+  {
+    id: 'neon',
+    label: 'Neon Glow',
+    description: 'זוהר ניאון חד סביב המילה הפעילה',
+  },
+  {
+    id: 'minimal',
+    label: 'Minimal Glass',
+    description: 'כרטיס זכוכית כהה ונקי',
+  },
+];
+
+export interface RenderParticle {
+  x: number;
+  y: number;
+  r: number;
+  speedY: number;
+  speedX: number;
+  alpha: number;
+  layer: number;
+}
+
+export interface NeuralNode {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+}
+
+export interface MatrixColumn {
+  x: number;
+  y: number;
+  speed: number;
+  length: number;
+  seed: number;
+}
+
+export interface SceneVisualState {
+  particles: RenderParticle[];
+  nodes: NeuralNode[];
+  matrix: MatrixColumn[];
+}
+
+export function createSceneVisualState(): SceneVisualState {
+  const particles: RenderParticle[] = [];
+  for (let i = 0; i < 95; i += 1) {
+    const layer = i % 3;
+    particles.push({
+      x: Math.random() * CANVAS_W,
+      y: Math.random() * CANVAS_H,
+      r: layer === 0 ? 1.2 + Math.random() * 1.8 : layer === 1 ? 2.2 + Math.random() * 2.8 : 3.5 + Math.random() * 3.5,
+      speedY: layer === 0 ? -12 - Math.random() * 18 : layer === 1 ? -28 - Math.random() * 32 : -48 - Math.random() * 44,
+      speedX: (Math.random() - 0.5) * (10 + layer * 10),
+      alpha: 0.25 + Math.random() * 0.65,
+      layer,
+    });
+  }
+
+  const nodes: NeuralNode[] = [];
+  for (let i = 0; i < 24; i += 1) {
+    nodes.push({
+      x: Math.random() * CANVAS_W,
+      y: 120 + Math.random() * (CANVAS_H - 240),
+      vx: (Math.random() - 0.5) * 34,
+      vy: (Math.random() - 0.5) * 28,
+      phase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  const matrix: MatrixColumn[] = [];
+  const colCount = 26;
+  const colStep = CANVAS_W / colCount;
+  for (let i = 0; i < colCount; i += 1) {
+    matrix.push({
+      x: i * colStep + colStep / 2,
+      y: Math.random() * CANVAS_H,
+      speed: 140 + Math.random() * 240,
+      length: 140 + Math.random() * 260,
+      seed: i * 17 + 3,
+    });
+  }
+
+  return { particles, nodes, matrix };
+}
+
+export function getSceneTiming(
+  scenes: ShortScene[],
+  timeSec: number
+): { scene: ShortScene; sceneTime: number; sceneStart: number } {
+  let acc = 0;
+  for (const scene of scenes) {
+    if (timeSec <= acc + scene.durationSec) {
+      return { scene, sceneTime: Math.max(0, timeSec - acc), sceneStart: acc };
+    }
+    acc += scene.durationSec;
+  }
+  const last = scenes[scenes.length - 1];
+  const lastStart = Math.max(0, acc - last.durationSec);
+  return { scene: last, sceneTime: Math.max(0, timeSec - lastStart), sceneStart: lastStart };
+}
+
+function drawCategoryBackground(
+  ctx: CanvasRenderingContext2D,
+  category: ViralCategory,
+  scene: ShortScene,
+  timeSec: number,
+  state: SceneVisualState
+) {
+  // Base dramatic gradient per scene
+  const grad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+  grad.addColorStop(0, scene.bgStart);
+  grad.addColorStop(0.5, scene.bgEnd);
+  grad.addColorStop(1, '#020617');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  if (category === 'Space Mysteries') {
+    // Rotating nebula / galaxy arms
+    ctx.save();
+    ctx.translate(CANVAS_W * 0.5, CANVAS_H * 0.34);
+    ctx.rotate(timeSec * 0.08);
+    const nebula = ctx.createRadialGradient(0, 0, 20, 0, 0, 520);
+    nebula.addColorStop(0, `${scene.accentHex}55`);
+    nebula.addColorStop(0.45, '#6366f130');
+    nebula.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = nebula;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 520, 210, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Spiral rings
+    ctx.strokeStyle = `${scene.accentHex}28`;
+    ctx.lineWidth = 2.5;
+    for (let r = 160; r <= 440; r += 90) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r, r * 0.32, 0.28 * (r / 160), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Twinkling parallax stars
+    for (const p of state.particles) {
+      const py = (((p.y + timeSec * p.speedY * 0.65) % CANVAS_H) + CANVAS_H) % CANVAS_H;
+      const px = (((p.x + timeSec * p.speedX * 0.4) % CANVAS_W) + CANVAS_W) % CANVAS_W;
+      const twinkle = 0.5 + 0.5 * Math.sin(timeSec * (2 + p.layer) + p.x);
+      ctx.fillStyle = p.layer === 2 ? '#ffffff' : scene.accentHex;
+      ctx.globalAlpha = p.alpha * (0.45 + 0.55 * twinkle);
+      ctx.beginPath();
+      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  if (category === 'Psychology Facts') {
+    // Flowing brainwave sine ribbons
+    ctx.save();
+    for (let w = 0; w < 4; w += 1) {
+      ctx.beginPath();
+      const baseY = CANVAS_H * (0.28 + w * 0.16);
+      const amp = 34 + w * 10;
+      const freq = 0.006 + w * 0.0012;
+      for (let x = 0; x <= CANVAS_W; x += 24) {
+        const y = baseY + Math.sin(x * freq + timeSec * (1.2 + w * 0.35) + w) * amp;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `${scene.accentHex}${w % 2 === 0 ? '38' : '22'}`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Neural network nodes + animated connections
+    const positions = state.nodes.map((n) => ({
+      x: (((n.x + timeSec * n.vx) % CANVAS_W) + CANVAS_W) % CANVAS_W,
+      y: (((n.y + timeSec * n.vy) % (CANVAS_H - 160)) + (CANVAS_H - 160)) % (CANVAS_H - 160) + 80,
+      phase: n.phase,
+    }));
+
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < positions.length; i += 1) {
+      for (let j = i + 1; j < positions.length; j += 1) {
+        const dx = positions[i].x - positions[j].x;
+        const dy = positions[i].y - positions[j].y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 260) {
+          const alpha = (1 - dist / 260) * 0.32;
+          ctx.strokeStyle = scene.accentHex;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(positions[i].x, positions[i].y);
+          ctx.lineTo(positions[j].x, positions[j].y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    for (const pos of positions) {
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3 + pos.phase);
+      ctx.globalAlpha = 0.45 + 0.45 * pulse;
+      ctx.fillStyle = pulse > 0.7 ? '#f5d0fe' : scene.accentHex;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, 4 + pulse * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  if (category === 'AI and Tech') {
+    // Neon cyber grid floor
+    ctx.save();
+    ctx.strokeStyle = `${scene.accentHex}22`;
+    ctx.lineWidth = 1.5;
+    const horizonY = CANVAS_H * 0.62;
+    for (let i = -8; i <= 8; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(CANVAS_W / 2 + i * 50, horizonY);
+      ctx.lineTo(CANVAS_W / 2 + i * 240, CANVAS_H);
+      ctx.stroke();
+    }
+    const gridOffset = (timeSec * 90) % 60;
+    for (let y = horizonY + gridOffset; y < CANVAS_H; y += 60) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(CANVAS_W, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Falling digital matrix streams
+    ctx.font = '700 22px monospace';
+    ctx.textAlign = 'center';
+    for (const col of state.matrix) {
+      const headY = (col.y + timeSec * col.speed) % (CANVAS_H + col.length);
+      const trailGrad = ctx.createLinearGradient(col.x, headY - col.length, col.x, headY);
+      trailGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      trailGrad.addColorStop(0.75, `${scene.accentHex}38`);
+      trailGrad.addColorStop(1, `${scene.accentHex}99`);
+      ctx.fillStyle = trailGrad;
+      ctx.fillRect(col.x - 1.5, headY - col.length, 3, col.length);
+
+      const glyph = ((col.seed + Math.floor(timeSec * 8)) % 2 === 0 ? '1' : '0');
+      ctx.fillStyle = '#ccfbf1';
+      ctx.globalAlpha = 0.65;
+      ctx.fillText(glyph, col.x, headY + 14);
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  if (category === 'History Secrets') {
+    // Dramatic golden light shafts & classical arch frame
+    ctx.save();
+    const beamGrad = ctx.createLinearGradient(CANVAS_W * 0.2, 0, CANVAS_W * 0.75, CANVAS_H);
+    beamGrad.addColorStop(0, `${scene.accentHex}32`);
+    beamGrad.addColorStop(0.5, `${scene.accentHex}10`);
+    beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(120, 0);
+    ctx.lineTo(520, 0);
+    ctx.lineTo(940, CANVAS_H);
+    ctx.lineTo(360, CANVAS_H);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle stone arch silhouette
+    ctx.strokeStyle = `${scene.accentHex}2a`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(CANVAS_W / 2, CANVAS_H * 0.36, 360, Math.PI, 0);
+    ctx.lineTo(CANVAS_W / 2 + 360, CANVAS_H * 0.88);
+    ctx.moveTo(CANVAS_W / 2 - 360, CANVAS_H * 0.36);
+    ctx.lineTo(CANVAS_W / 2 - 360, CANVAS_H * 0.88);
+    ctx.stroke();
+
+    // Subtle parchment/film horizontal scan lines
+    ctx.fillStyle = 'rgba(255,235,190,0.028)';
+    for (let y = 0; y < CANVAS_H; y += 16) {
+      ctx.fillRect(0, y, CANVAS_W, 2);
+    }
+    ctx.restore();
+
+    // Warm drifting golden dust motes
+    for (const p of state.particles) {
+      if (p.layer === 0) continue;
+      const py = (((p.y + timeSec * p.speedY * 0.45) % CANVAS_H) + CANVAS_H) % CANVAS_H;
+      const px = (((p.x + Math.sin(timeSec + p.y) * 24) % CANVAS_W) + CANVAS_W) % CANVAS_W;
+      ctx.fillStyle = '#fde68a';
+      ctx.globalAlpha = p.alpha * 0.55;
+      ctx.beginPath();
+      ctx.arc(px, py, p.r * 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
+  // Mind-Blowing Science: smooth zoom pulse rings + glowing particles
+  const zoomPulse = 1 + 0.08 * Math.sin(timeSec * 2.2);
+  ctx.save();
+  ctx.translate(CANVAS_W / 2, CANVAS_H * 0.34);
+  ctx.scale(zoomPulse, zoomPulse);
+  const core = ctx.createRadialGradient(0, 0, 20, 0, 0, 440);
+  core.addColorStop(0, `${scene.accentHex}45`);
+  core.addColorStop(0.55, `${scene.accentHex}12`);
+  core.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(0, 0, 440, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let i = 0; i < 3; i += 1) {
+    ctx.save();
+    ctx.rotate(timeSec * (0.4 + i * 0.15) + (i * Math.PI) / 3);
+    ctx.strokeStyle = `${scene.accentHex}44`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 300, 108, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Orbiting electron
+    const ex = Math.cos(timeSec * (1.8 + i * 0.4)) * 300;
+    const ey = Math.sin(timeSec * (1.8 + i * 0.4)) * 108;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  for (const p of state.particles) {
+    const py = (((p.y + timeSec * p.speedY) % CANVAS_H) + CANVAS_H) % CANVAS_H;
+    const px = (((p.x + timeSec * p.speedX) % CANVAS_W) + CANVAS_W) % CANVAS_W;
+    ctx.fillStyle = scene.accentHex;
+    ctx.globalAlpha = p.alpha * 0.7;
+    ctx.beginPath();
+    ctx.arc(px, py, p.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCentralVectorIcon(
+  ctx: CanvasRenderingContext2D,
+  sceneNumber: number,
+  accentHex: string,
+  timeSec: number
+) {
+  const cx = CANVAS_W / 2;
+  const cy = CANVAS_H * 0.34;
+  const bob = Math.sin(timeSec * 3) * 10;
+  const scale = 1 + 0.04 * Math.sin(timeSec * 4);
+
+  ctx.save();
+  ctx.translate(cx, cy + bob);
+  ctx.scale(scale, scale);
+
+  // Outer glowing halo circle
+  const halo = ctx.createRadialGradient(0, 0, 10, 0, 0, 130);
+  halo.addColorStop(0, `${accentHex}55`);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, 130, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Frosted ring frame
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, 82, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#ffffff';
+  ctx.fillStyle = accentHex;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const variant = ((sceneNumber - 1) % 4) + 1;
+  if (variant === 1) {
+    // Lightning bolt (Hook)
+    ctx.beginPath();
+    ctx.moveTo(8, -42);
+    ctx.lineTo(-22, 4);
+    ctx.lineTo(2, 4);
+    ctx.lineTo(-8, 42);
+    ctx.lineTo(26, -6);
+    ctx.lineTo(2, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (variant === 2) {
+    // Rotating radar / eye (Pattern Interrupt)
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 42, 24, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(timeSec * 1.4);
+    ctx.strokeStyle = `${accentHex}99`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 62, 0, Math.PI * 0.7);
+    ctx.stroke();
+  } else if (variant === 3) {
+    // Diamond prism / breakthrough (Twist)
+    ctx.beginPath();
+    ctx.moveTo(0, -40);
+    ctx.lineTo(36, 0);
+    ctx.lineTo(0, 40);
+    ctx.lineTo(-36, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Seamless Loop symbol (CTA / Loop)
+    ctx.beginPath();
+    ctx.arc(-18, 0, 20, Math.PI * 0.25, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(18, 0, 20, -Math.PI * 0.75, Math.PI * 0.75);
+    ctx.stroke();
+    // Arrow head hint
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(18, -20, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCinematicVignette(ctx: CanvasRenderingContext2D) {
+  const vig = ctx.createRadialGradient(
+    CANVAS_W / 2,
+    CANVAS_H * 0.48,
+    CANVAS_W * 0.28,
+    CANVAS_W / 2,
+    CANVAS_H * 0.48,
+    CANVAS_H * 0.65
+  );
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(0.7, 'rgba(2,6,23,0.38)');
+  vig.addColorStop(1, 'rgba(0,0,0,0.82)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+}
+
+function drawCaptions(
+  ctx: CanvasRenderingContext2D,
+  short: OneClickShortData,
+  scene: ShortScene,
+  timeSec: number,
+  style: CaptionStyleId
+) {
+  const sceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
+  if (sceneWords.length === 0) return;
+
+  // Safe zone for YouTube Shorts: avoid right-side action buttons & bottom 420px metadata
+  const safeLeft = 84;
+  const safeRight = 132;
+  const maxWidth = CANVAS_W - safeLeft - safeRight;
+  const centerX = safeLeft + maxWidth / 2;
+
+  const fontSize = style === 'hormozi' ? 74 : style === 'neon' ? 68 : 62;
+  const fontWeight = style === 'minimal' ? 700 : 900;
+  ctx.font = `${fontWeight} ${fontSize}px Inter, system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  const lines: Array<typeof sceneWords> = [];
+  let currentLine: typeof sceneWords = [];
+  let currentWidth = 0;
+  const spaceW = ctx.measureText(' ').width;
+
+  for (const w of sceneWords) {
+    const displayWord = style === 'hormozi' ? w.word.toUpperCase() : w.word;
+    const wWidth = ctx.measureText(displayWord).width;
+    if (currentLine.length > 0 && currentWidth + spaceW + wWidth > maxWidth) {
+      lines.push(currentLine);
+      currentLine = [w];
+      currentWidth = wWidth;
+    } else {
+      currentLine.push(w);
+      currentWidth += (currentLine.length > 1 ? spaceW : 0) + wWidth;
+    }
+  }
+  if (currentLine.length > 0) lines.push(currentLine);
+
+  const lineHeight = fontSize * 1.38;
+  const blockHeight = lines.length * lineHeight;
+  const anchorY = CANVAS_H * 0.62;
+  const startY = anchorY - blockHeight / 2 + lineHeight / 2;
+
+  // Minimal Glass frosted backdrop behind entire caption block
+  if (style === 'minimal') {
+    const padX = 44;
+    const padY = 34;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(
+      safeLeft - 14,
+      startY - lineHeight / 2 - padY,
+      maxWidth + 28,
+      blockHeight + padY * 2,
+      36
+    );
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    void padX;
+  }
+
+  lines.forEach((line, lineIdx) => {
+    const lineText = line
+      .map((w) => (style === 'hormozi' ? w.word.toUpperCase() : w.word))
+      .join(' ');
+    const totalLineWidth = ctx.measureText(lineText).width;
+    let cursorX = centerX - totalLineWidth / 2;
+    const y = startY + lineIdx * lineHeight;
+
+    for (const w of line) {
+      const displayWord = style === 'hormozi' ? w.word.toUpperCase() : w.word;
+      const wWidth = ctx.measureText(displayWord).width;
+      const isActive = timeSec >= w.startSec && timeSec <= w.endSec;
+      const isSpoken = timeSec > w.endSec;
+
+      if (style === 'hormozi') {
+        ctx.save();
+        const wordCenterX = cursorX + wWidth / 2;
+        if (isActive) {
+          const wordProgress =
+            (timeSec - w.startSec) / Math.max(0.08, w.endSec - w.startSec);
+          const popScale = 1 + 0.18 * Math.sin(Math.min(1, wordProgress * 1.4) * Math.PI);
+          ctx.translate(wordCenterX, y);
+          ctx.scale(popScale, popScale);
+          ctx.translate(-wordCenterX, -y);
+        }
+        ctx.textAlign = 'left';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 14;
+        ctx.strokeStyle = '#000000';
+        ctx.strokeText(displayWord, cursorX, y);
+        ctx.fillStyle = isActive
+          ? '#facc15'
+          : isSpoken
+            ? '#ffffff'
+            : w.isPowerWord
+              ? '#fde047'
+              : 'rgba(255,255,255,0.72)';
+        ctx.fillText(displayWord, cursorX, y);
+        ctx.restore();
+      } else if (style === 'neon') {
+        ctx.save();
+        ctx.textAlign = 'left';
+        if (isActive) {
+          ctx.shadowColor = scene.accentHex;
+          ctx.shadowBlur = 32;
+          ctx.fillStyle = `${scene.accentHex}33`;
+          ctx.strokeStyle = scene.accentHex;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.roundRect(cursorX - 14, y - fontSize * 0.62, wWidth + 28, fontSize * 1.24, 18);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(displayWord, cursorX, y);
+        } else {
+          ctx.shadowColor = w.isPowerWord ? scene.accentHex : 'rgba(0,0,0,0.9)';
+          ctx.shadowBlur = w.isPowerWord ? 18 : 10;
+          ctx.fillStyle = isSpoken
+            ? '#e0f2fe'
+            : w.isPowerWord
+              ? scene.accentHex
+              : 'rgba(255,255,255,0.62)';
+          ctx.fillText(displayWord, cursorX, y);
+        }
+        ctx.restore();
+      } else {
+        // Minimal Glass
+        ctx.save();
+        ctx.textAlign = 'left';
+        if (isActive) {
+          ctx.fillStyle = scene.accentHex;
+          ctx.fillRect(cursorX, y + fontSize * 0.48, wWidth, 6);
+          ctx.fillStyle = '#ffffff';
+        } else {
+          ctx.fillStyle = isSpoken ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.52)';
+        }
+        ctx.fillText(displayWord, cursorX, y);
+        ctx.restore();
+      }
+
+      cursorX += wWidth + spaceW;
+    }
+  });
+}
+
+export function drawShortFrame(
+  ctx: CanvasRenderingContext2D,
+  short: OneClickShortData,
+  timeSec: number,
+  state: SceneVisualState,
+  captionStyle: CaptionStyleId
+) {
+  const { scene, sceneTime } = getSceneTiming(short.scenes, timeSec);
+  const progress = Math.min(1, Math.max(0, timeSec / short.totalDurationSec));
+
+  // 1. Unique animated cinematic category background
+  drawCategoryBackground(ctx, short.category, scene, timeSec, state);
+
+  // 2. Central animated vector icon for the scene
+  drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec);
+
+  // 3. Cinematic radial vignette
+  drawCinematicVignette(ctx);
+
+  // 4. Thin top progress bar
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(54, 48, CANVAS_W - 108, 8);
+  ctx.fillStyle = scene.accentHex;
+  ctx.fillRect(54, 48, (CANVAS_W - 108) * progress, 8);
+
+  // 5. Sleek top scene badge
+  ctx.save();
+  ctx.font = '700 30px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  const badgeW = Math.max(280, ctx.measureText(scene.label).width + 64);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.65)';
+  ctx.strokeStyle = `${scene.accentHex}80`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(CANVAS_W / 2 - badgeW / 2, 92, badgeW, 56, 28);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(scene.label, CANVAS_W / 2, 120);
+  ctx.restore();
+
+  // 6. Viral styled captions in YouTube Shorts safe zone
+  drawCaptions(ctx, short, scene, timeSec, captionStyle);
+
+  // 7. Subtle watermark above bottom safe margin
+  ctx.textAlign = 'center';
+  ctx.font = '600 24px Inter, system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.fillText('AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 96);
+
+  // 8. Brief cinematic flash transition on scene cuts
+  if (scene.sceneNumber > 1 && sceneTime < 0.22) {
+    const flashAlpha = (1 - sceneTime / 0.22) * 0.52;
+    ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
+}
+
+export function drawThumbnailFrame(
+  ctx: CanvasRenderingContext2D,
+  short: OneClickShortData,
+  state: SceneVisualState,
+  captionStyle: CaptionStyleId
+) {
+  const hookScene = short.scenes[0];
+  drawCategoryBackground(ctx, short.category, hookScene, 1.4, state);
+  drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4);
+  drawCinematicVignette(ctx);
+
+  // Bold category pill
+  ctx.save();
+  ctx.font = '800 32px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const catLabel = short.category.toUpperCase();
+  const pillW = ctx.measureText(catLabel).width + 72;
+  ctx.fillStyle = hookScene.accentHex;
+  ctx.beginPath();
+  ctx.roundRect(CANVAS_W / 2 - pillW / 2, 150, pillW, 64, 32);
+  ctx.fill();
+  ctx.fillStyle = '#020617';
+  ctx.fillText(catLabel, CANVAS_W / 2, 182);
+  ctx.restore();
+
+  // Giant high-CTR Hook text
+  const headline = short.titleEnglish.toUpperCase();
+  ctx.save();
+  ctx.font = '900 88px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const words = headline.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > CANVAS_W - 150 && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+
+  const lineH = 108;
+  const startY = CANVAS_H * 0.62 - ((lines.length - 1) * lineH) / 2;
+
+  lines.slice(0, 4).forEach((ln, idx) => {
+    const y = startY + idx * lineH;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 18;
+    ctx.strokeStyle = '#000000';
+    ctx.strokeText(ln, CANVAS_W / 2, y);
+    ctx.fillStyle =
+      captionStyle === 'neon'
+        ? '#e0f2fe'
+        : idx % 2 === 0
+          ? '#facc15'
+          : '#ffffff';
+    ctx.fillText(ln, CANVAS_W / 2, y);
+  });
+  ctx.restore();
+}
