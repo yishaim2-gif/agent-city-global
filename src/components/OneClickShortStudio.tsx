@@ -6,10 +6,12 @@ import {
   ImageDown,
   Loader2,
   Mic,
+  Music,
   Pause,
   Play,
   RotateCcw,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Type,
   Volume2,
@@ -36,6 +38,14 @@ import {
   type CaptionStyleId,
   type SceneVisualState,
 } from '@/lib/short-canvas-renderer';
+import {
+  MUSIC_MOODS,
+  NARRATION_SPEEDS,
+  startStudioAudioMix,
+  type ActiveMixSession,
+  type MusicMoodId,
+  type NarrationSpeed,
+} from '@/lib/studio-audio-mixer';
 import { loadStudioSettings } from '@/lib/storage';
 import { CopyButton } from './CopyButton';
 
@@ -58,6 +68,11 @@ export function OneClickShortStudio() {
   const [topicInput, setTopicInput] = useState(ONE_CLICK_PRESETS[0].topicEnglish);
   const [voice, setVoice] = useState<VoiceId>('christopher');
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleId>('hormozi');
+  const [musicMood, setMusicMood] = useState<MusicMoodId>('energy');
+  const [narrationSpeed, setNarrationSpeed] = useState<NarrationSpeed>(1.1);
+  const [musicVolume, setMusicVolume] = useState<number>(0.45);
+  const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [shortData, setShortData] = useState<OneClickShortData>(() =>
     buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
   );
@@ -77,10 +92,23 @@ export function OneClickShortStudio() {
   const rafRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(0);
 
-  // Real TTS audio buffer + WebAudio playback refs
+  // Real TTS audio buffer + active Web Audio mixer session ref
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
-  const activeAudioCtxRef = useRef<AudioContext | null>(null);
-  const activeBeatTimerRef = useRef<number | null>(null);
+  const activeMixRef = useRef<ActiveMixSession | null>(null);
+
+  const effectiveDurationSec = useMemo(
+    () => Number((shortData.totalDurationSec / narrationSpeed).toFixed(2)),
+    [shortData.totalDurationSec, narrationSpeed]
+  );
+
+  const scaledScenes = useMemo(
+    () =>
+      shortData.scenes.map((s) => ({
+        ...s,
+        durationSec: s.durationSec / narrationSpeed,
+      })),
+    [shortData.scenes, narrationSpeed]
+  );
 
   const categoryPresets = useMemo(
     () => ONE_CLICK_PRESETS.filter((p) => p.category === selectedCategory),
@@ -88,13 +116,9 @@ export function OneClickShortStudio() {
   );
 
   const stopAllAudio = useCallback(() => {
-    if (activeBeatTimerRef.current) {
-      window.clearInterval(activeBeatTimerRef.current);
-      activeBeatTimerRef.current = null;
-    }
-    if (activeAudioCtxRef.current) {
-      void activeAudioCtxRef.current.close().catch(() => {});
-      activeAudioCtxRef.current = null;
+    if (activeMixRef.current) {
+      activeMixRef.current.stop();
+      activeMixRef.current = null;
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -127,83 +151,69 @@ export function OneClickShortStudio() {
     []
   );
 
-  // Starts mixed AudioContext (real voiceover + ducked rhythmic beat)
+  // Starts live preview mix via studio-audio-mixer (voiceover + auto-ducked music + transition SFX)
   const startMixedAudio = useCallback(
     async (
-      destinationNode: AudioNode | null,
+      _unused: AudioNode | null,
       offsetSec = 0,
       audioBufOverride?: ArrayBuffer | null
     ) => {
       stopAllAudio();
-      if (!soundEnabled && !destinationNode) return;
+      if (!soundEnabled) return;
 
       try {
-        const audioCtx = new AudioContext();
-        activeAudioCtxRef.current = audioCtx;
-        const target = destinationNode ?? audioCtx.destination;
-
-        // 1. Ducked rhythmic background music (kept subtle at 0.055 so voice is crystal clear)
-        const musicGain = audioCtx.createGain();
-        musicGain.gain.value = 0.055;
-        musicGain.connect(target);
-
-        const playBeat = (freq: number) => {
-          if (!activeAudioCtxRef.current || activeAudioCtxRef.current.state === 'closed') {
-            return;
-          }
-          const osc = audioCtx.createOscillator();
-          const env = audioCtx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-          env.gain.setValueAtTime(0.14, audioCtx.currentTime);
-          env.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.32);
-          osc.connect(env);
-          env.connect(musicGain);
-          osc.start();
-          osc.stop(audioCtx.currentTime + 0.34);
-        };
-
-        playBeat(110);
-        let beatStep = 0;
-        activeBeatTimerRef.current = window.setInterval(() => {
-          beatStep += 1;
-          playBeat(beatStep % 2 === 0 ? 110 : 146.83);
-        }, 480);
-
-        // 2. Real English voiceover from /api/tts
         const rawBuf = audioBufOverride ?? ttsArrayBufferRef.current;
-        if (rawBuf && rawBuf.byteLength > 0) {
-          const decoded = await audioCtx.decodeAudioData(rawBuf.slice(0));
-          const voiceSource = audioCtx.createBufferSource();
-          voiceSource.buffer = decoded;
-          const voiceGain = audioCtx.createGain();
-          voiceGain.gain.value = 1.0;
-          voiceSource.connect(voiceGain);
-          voiceGain.connect(target);
-          voiceSource.start(0, Math.max(0, offsetSec));
-        } else if (!destinationNode && 'speechSynthesis' in window) {
+        if (!rawBuf && 'speechSynthesis' in window) {
           const u = new SpeechSynthesisUtterance(shortData.fullScriptEnglish);
           u.lang = 'en-US';
-          u.rate = 1.06;
+          u.rate = narrationSpeed;
           window.speechSynthesis.speak(u);
         }
+
+        const session = await startStudioAudioMix({
+          recordToStream: false,
+          totalDurationSec: effectiveDurationSec,
+          scenes: scaledScenes,
+          voiceArrayBuffer: rawBuf,
+          config: {
+            mood: musicMood,
+            speed: narrationSpeed,
+            musicVolume,
+            voiceVolume,
+            sfxEnabled,
+          },
+          offsetSec,
+        });
+        activeMixRef.current = session;
       } catch {
         // Ignore audio context errors gracefully
       }
     },
-    [shortData.fullScriptEnglish, soundEnabled, stopAllAudio]
+    [
+      effectiveDurationSec,
+      musicMood,
+      musicVolume,
+      narrationSpeed,
+      scaledScenes,
+      sfxEnabled,
+      shortData.fullScriptEnglish,
+      soundEnabled,
+      stopAllAudio,
+      voiceVolume,
+    ]
   );
 
-  // Render current frame whenever shortData, currentTime, or captionStyle changes
+  // Render current frame whenever shortData, currentTime, captionStyle, or speed changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawShortFrame(ctx, shortData, currentTime, visualStateRef.current, captionStyle);
-  }, [shortData, currentTime, captionStyle]);
+    const modelTime = Math.min(shortData.totalDurationSec, currentTime * narrationSpeed);
+    drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle);
+  }, [shortData, currentTime, captionStyle, narrationSpeed]);
 
-  // Playback animation loop
+  // Playback animation loop (synced to effectiveDurationSec)
   useEffect(() => {
     if (!isPlaying) {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -214,7 +224,7 @@ export function OneClickShortStudio() {
 
     const tick = (now: number) => {
       const elapsed = (now - playStartRef.current) / 1000;
-      if (elapsed >= shortData.totalDurationSec) {
+      if (elapsed >= effectiveDurationSec) {
         setCurrentTime(0);
         setIsPlaying(false);
         stopAllAudio();
@@ -229,7 +239,7 @@ export function OneClickShortStudio() {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, shortData.totalDurationSec]);
+  }, [isPlaying, effectiveDurationSec]);
 
   useEffect(() => {
     return () => {
@@ -287,7 +297,7 @@ export function OneClickShortStudio() {
       setIsPlaying(false);
       stopAllAudio();
     } else {
-      const startAt = currentTime >= shortData.totalDurationSec - 0.1 ? 0 : currentTime;
+      const startAt = currentTime >= effectiveDurationSec - 0.1 ? 0 : currentTime;
       if (startAt === 0) setCurrentTime(0);
       if (!ttsArrayBufferRef.current) {
         await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
@@ -297,10 +307,10 @@ export function OneClickShortStudio() {
     }
   }, [
     currentTime,
+    effectiveDurationSec,
     fetchTtsBuffer,
     isPlaying,
     shortData.fullScriptEnglish,
-    shortData.totalDurationSec,
     startMixedAudio,
     stopAllAudio,
     voice,
@@ -374,55 +384,30 @@ export function OneClickShortStudio() {
 
     const videoStream = canvas.captureStream(30);
     let combinedStream: MediaStream = videoStream;
-    let exportAudioCtx: AudioContext | null = null;
-    let beatTimer: number | null = null;
+    let mixSession: ActiveMixSession | null = null;
 
     try {
-      exportAudioCtx = new AudioContext();
-      const dest = exportAudioCtx.createMediaStreamDestination();
+      mixSession = await startStudioAudioMix({
+        recordToStream: true,
+        totalDurationSec: effectiveDurationSec,
+        scenes: scaledScenes,
+        voiceArrayBuffer: rawBuf,
+        config: {
+          mood: musicMood,
+          speed: narrationSpeed,
+          musicVolume,
+          voiceVolume,
+          sfxEnabled,
+        },
+        offsetSec: 0,
+      });
 
-      // Ducked background beat
-      const musicGain = exportAudioCtx.createGain();
-      musicGain.gain.value = 0.055;
-      musicGain.connect(dest);
-
-      const playBeat = (freq: number) => {
-        if (!exportAudioCtx || exportAudioCtx.state === 'closed') return;
-        const osc = exportAudioCtx.createOscillator();
-        const env = exportAudioCtx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, exportAudioCtx.currentTime);
-        env.gain.setValueAtTime(0.14, exportAudioCtx.currentTime);
-        env.gain.exponentialRampToValueAtTime(0.001, exportAudioCtx.currentTime + 0.32);
-        osc.connect(env);
-        env.connect(musicGain);
-        osc.start();
-        osc.stop(exportAudioCtx.currentTime + 0.34);
-      };
-
-      playBeat(110);
-      let step = 0;
-      beatTimer = window.setInterval(() => {
-        step += 1;
-        playBeat(step % 2 === 0 ? 110 : 146.83);
-      }, 480);
-
-      // Real English voiceover embedded into the recording stream
-      if (rawBuf && rawBuf.byteLength > 0) {
-        const decoded = await exportAudioCtx.decodeAudioData(rawBuf.slice(0));
-        const voiceSource = exportAudioCtx.createBufferSource();
-        voiceSource.buffer = decoded;
-        const voiceGain = exportAudioCtx.createGain();
-        voiceGain.gain.value = 1.0;
-        voiceSource.connect(voiceGain);
-        voiceGain.connect(dest);
-        voiceSource.start(0);
+      if (mixSession.mediaStream) {
+        combinedStream = new MediaStream([
+          ...videoStream.getVideoTracks(),
+          ...mixSession.mediaStream.getAudioTracks(),
+        ]);
       }
-
-      combinedStream = new MediaStream([
-        ...videoStream.getVideoTracks(),
-        ...dest.stream.getAudioTracks(),
-      ]);
     } catch {
       combinedStream = videoStream;
     }
@@ -457,8 +442,10 @@ export function OneClickShortStudio() {
     };
 
     recorder.onstop = () => {
-      if (beatTimer) window.clearInterval(beatTimer);
-      if (exportAudioCtx) void exportAudioCtx.close().catch(() => {});
+      if (mixSession) {
+        mixSession.stop();
+        mixSession = null;
+      }
 
       const isMp4 = selectedMime.includes('mp4');
       const ext = isMp4 ? 'mp4' : 'webm';
@@ -486,14 +473,15 @@ export function OneClickShortStudio() {
     };
 
     recorder.start(200);
-    const totalMs = shortData.totalDurationSec * 1000;
+    const totalMs = effectiveDurationSec * 1000;
     const startMs = performance.now();
 
     const renderExportFrame = (now: number) => {
       const elapsedMs = now - startMs;
-      const tSec = Math.min(shortData.totalDurationSec, elapsedMs / 1000);
-      drawShortFrame(ctx, shortData, tSec, visualStateRef.current, captionStyle);
-      setCurrentTime(tSec);
+      const elapsedSec = Math.min(effectiveDurationSec, elapsedMs / 1000);
+      const modelTime = Math.min(shortData.totalDurationSec, elapsedSec * narrationSpeed);
+      drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle);
+      setCurrentTime(elapsedSec);
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
       setExportProgress(pct);
@@ -507,7 +495,21 @@ export function OneClickShortStudio() {
     };
 
     requestAnimationFrame(renderExportFrame);
-  }, [captionStyle, fetchTtsBuffer, isExporting, shortData, stopAllAudio, voice]);
+  }, [
+    captionStyle,
+    effectiveDurationSec,
+    fetchTtsBuffer,
+    isExporting,
+    musicMood,
+    musicVolume,
+    narrationSpeed,
+    scaledScenes,
+    sfxEnabled,
+    shortData,
+    stopAllAudio,
+    voice,
+    voiceVolume,
+  ]);
 
   return (
     <section
@@ -710,13 +712,150 @@ export function OneClickShortStudio() {
             </div>
           </div>
 
+          {/* Compact Audio Mixer Controls */}
+          <div className="rounded-xl border border-purple-400/20 bg-slate-950/65 p-3.5 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-purple-300" />
+                <span className="text-xs font-semibold text-zinc-200">
+                  מיקסר אודיו מקצועי (Audio Ducking אוטומטי):
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => setSfxEnabled((v) => !v)}
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  sfxEnabled
+                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                    : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                אפקטי Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
+              </button>
+            </div>
+
+            {/* Music Moods */}
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                <Music className="h-3 w-3 text-cyan-300" />
+                <span>מוזיקת רקע ללא זכויות יוצרים:</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {MUSIC_MOODS.map((m) => {
+                  const active = musicMood === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => setMusicMood(m.id)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-center transition-all cursor-pointer ${
+                        active
+                          ? 'border-purple-400/70 bg-purple-500/20 text-purple-100'
+                          : 'border-white/10 bg-zinc-900/60 text-zinc-300 hover:border-white/25'
+                      }`}
+                    >
+                      <span dir="ltr" className="block text-[11px] font-bold">
+                        {m.label}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] text-zinc-400">
+                        {m.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Speed & Volume Sliders */}
+            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 sm:items-end">
+              {/* Narration Speed */}
+              <div>
+                <span className="mb-1.5 block text-[11px] text-zinc-400">
+                  מהירות קריינות ({effectiveDurationSec}s):
+                </span>
+                <div className="flex gap-1">
+                  {NARRATION_SPEEDS.map((spd) => {
+                    const active = narrationSpeed === spd;
+                    return (
+                      <button
+                        key={spd}
+                        type="button"
+                        dir="ltr"
+                        disabled={isExporting}
+                        onClick={() => {
+                          setNarrationSpeed(spd);
+                          setCurrentTime(0);
+                          if (isPlaying) {
+                            setIsPlaying(false);
+                            stopAllAudio();
+                          }
+                        }}
+                        className={`flex-1 rounded-lg border py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+                            : 'border-white/10 bg-zinc-900/60 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Music Volume */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>עוצמת מוזיקה</span>
+                  <span className="font-mono text-zinc-200">
+                    {Math.round(musicVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={musicVolume}
+                  disabled={isExporting || musicMood === 'voice_only'}
+                  onChange={(e) => setMusicVolume(Number(e.target.value))}
+                  aria-label="עוצמת מוזיקת רקע"
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-purple-400 disabled:opacity-40"
+                />
+              </div>
+
+              {/* Voice Volume */}
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                  <span>עוצמת קריינות</span>
+                  <span className="font-mono text-zinc-200">
+                    {Math.round(voiceVolume * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.4}
+                  step={0.05}
+                  value={voiceVolume}
+                  disabled={isExporting}
+                  onChange={(e) => setVoiceVolume(Number(e.target.value))}
+                  aria-label="עוצמת קריינות"
+                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-cyan-400 disabled:opacity-40"
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Generated Script & Hook Breakdown */}
           <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-cyan-300" />
                 <h3 className="text-sm font-bold text-white">
-                  תסריט הסרטון ({shortData.totalDurationSec} שניות · Loopable)
+                  תסריט הסרטון ({effectiveDurationSec} שניות ב-{narrationSpeed}x · Loopable)
                 </h3>
               </div>
               <CopyButton
