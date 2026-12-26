@@ -3,17 +3,34 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export const runtime = 'nodejs';
 
-const ALLOWED_VOICES: Record<string, string> = {
-  christopher: 'en-US-ChristopherNeural',
-  jenny: 'en-US-JennyNeural',
-  guy: 'en-US-GuyNeural',
-  aria: 'en-US-AriaNeural',
+interface VoicePersonaConfig {
+  voiceName: string;
+  rate: string;
+}
+
+const VOICE_PERSONAS: Record<string, VoicePersonaConfig> = {
+  // New Shorts creator personas
+  deep: { voiceName: 'en-US-ChristopherNeural', rate: '+4%' },
+  energetic: { voiceName: 'en-US-JennyNeural', rate: '+10%' },
+  british: { voiceName: 'en-GB-RyanNeural', rate: '+2%' },
+  calm: { voiceName: 'en-US-AriaNeural', rate: '+0%' },
+  // Legacy keys for backward compatibility with saved Recent Shorts
+  christopher: { voiceName: 'en-US-ChristopherNeural', rate: '+6%' },
+  jenny: { voiceName: 'en-US-JennyNeural', rate: '+8%' },
+  guy: { voiceName: 'en-US-GuyNeural', rate: '+5%' },
+  aria: { voiceName: 'en-US-AriaNeural', rate: '+2%' },
 };
 
-async function synthesizeWithEdgeTts(text: string, voiceName: string): Promise<Buffer> {
+async function synthesizeWithEdgeTts(
+  text: string,
+  voiceConfig: VoicePersonaConfig
+): Promise<Buffer> {
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-  const { audioStream } = tts.toStream(text, { rate: '+6%' });
+  await tts.setMetadata(
+    voiceConfig.voiceName,
+    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+  );
+  const { audioStream } = tts.toStream(text, { rate: voiceConfig.rate });
 
   const chunks: Buffer[] = [];
   for await (const chunk of audioStream) {
@@ -125,11 +142,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Missing text for TTS' }, { status: 400 });
   }
 
-  const voiceKey = (body.voice ?? 'christopher').toLowerCase();
-  const voiceName = ALLOWED_VOICES[voiceKey] ?? ALLOWED_VOICES.christopher;
+  const voiceKey = (body.voice ?? 'deep').toLowerCase();
+  const voiceConfig = VOICE_PERSONAS[voiceKey] ?? VOICE_PERSONAS.deep;
 
   try {
-    const audioBuffer = await synthesizeWithEdgeTts(text, voiceName);
+    const audioBuffer = await synthesizeWithEdgeTts(text, voiceConfig);
     if (audioBuffer.length > 0) {
       return new NextResponse(new Uint8Array(audioBuffer), {
         status: 200,

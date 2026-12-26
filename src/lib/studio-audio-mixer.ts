@@ -33,6 +33,7 @@ export interface ActiveMixSession {
   stop: () => void;
   audioContext: AudioContext;
   mediaStream: MediaStream | null;
+  analyser: AnalyserNode;
   durationSec: number;
 }
 
@@ -409,6 +410,12 @@ export async function startStudioAudioMix(params: {
   compressor.ratio.setValueAtTime(4, startAt);
   compressor.connect(target);
 
+  // Real-time AnalyserNode for dynamic Canvas waveform visualizer
+  const analyser = audioContext.createAnalyser();
+  analyser.fftSize = 64;
+  analyser.smoothingTimeConstant = 0.78;
+  analyser.connect(compressor);
+
   // 1. Decode & schedule real English voiceover at chosen playback speed
   let decodedVoice: AudioBuffer | null = null;
   let voiceSource: AudioBufferSourceNode | null = null;
@@ -417,7 +424,7 @@ export async function startStudioAudioMix(params: {
       decodedVoice = await audioContext.decodeAudioData(voiceArrayBuffer.slice(0));
       const voiceGain = audioContext.createGain();
       voiceGain.gain.setValueAtTime(config.voiceVolume, startAt);
-      voiceGain.connect(compressor);
+      voiceGain.connect(analyser);
 
       voiceSource = audioContext.createBufferSource();
       voiceSource.buffer = decodedVoice;
@@ -436,7 +443,7 @@ export async function startStudioAudioMix(params: {
   // 2. Schedule synthesized royalty-free music bed with Automatic Audio Ducking
   const musicGain = audioContext.createGain();
   const baseMusicLevel = Math.max(0, Math.min(0.65, config.musicVolume * 0.45));
-  musicGain.connect(compressor);
+  musicGain.connect(decodedVoice ? compressor : analyser);
 
   if (config.mood !== 'voice_only' && baseMusicLevel > 0.001) {
     applyAutoDucking(
@@ -493,6 +500,7 @@ export async function startStudioAudioMix(params: {
     stop,
     audioContext,
     mediaStream: streamDest ? streamDest.stream : null,
+    analyser,
     durationSec: remainingDuration,
   };
 }

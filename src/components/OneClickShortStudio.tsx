@@ -79,13 +79,40 @@ import { CopyButton } from './CopyButton';
 import { ShortsSafeZoneOverlay } from './ShortsSafeZoneOverlay';
 
 const VOICES = [
-  { id: 'christopher', label: 'Christopher (גברי אנרגטי)' },
-  { id: 'jenny', label: 'Jenny (נשי טבעי)' },
-  { id: 'guy', label: 'Guy (קריינות חדה)' },
-  { id: 'aria', label: 'Aria (אקספרסיבי)' },
+  {
+    id: 'deep',
+    label: 'Deep Viral Narrator (קול עמוק וויראלי)',
+    sample: 'Stop scrolling. What you are about to see will change how you think.',
+  },
+  {
+    id: 'energetic',
+    label: 'Energetic Shorts Host (מנחה אנרגטי)',
+    sample: 'Wait a second — did you just catch that? Watch this twice!',
+  },
+  {
+    id: 'british',
+    label: 'British Documentary (דוקומנטרי בריטי)',
+    sample: 'For centuries, scientists struggled to explain this remarkable phenomenon.',
+  },
+  {
+    id: 'calm',
+    label: 'Calm Tech Explainer (הסבר טכנולוגי רגוע)',
+    sample: 'Here is how modern AI predicts your next move in milliseconds.',
+  },
 ] as const;
 
 type VoiceId = (typeof VOICES)[number]['id'];
+
+function normalizeVoicePersona(raw: string): VoiceId {
+  if (raw === 'deep' || raw === 'energetic' || raw === 'british' || raw === 'calm') {
+    return raw;
+  }
+  if (raw === 'jenny') return 'energetic';
+  if (raw === 'guy') return 'british';
+  if (raw === 'aria') return 'calm';
+  return 'deep';
+}
+
 type StudioTabId = 'scenes' | 'audio' | 'style' | 'export';
 
 interface ExportMeta {
@@ -136,13 +163,14 @@ export function OneClickShortStudio() {
     ONE_CLICK_PRESETS[0].category
   );
   const [topicInput, setTopicInput] = useState(ONE_CLICK_PRESETS[0].topicEnglish);
-  const [voice, setVoice] = useState<VoiceId>('christopher');
+  const [voice, setVoice] = useState<VoiceId>('deep');
   const [captionStyle, setCaptionStyle] = useState<CaptionStyleId>('hormozi');
   const [musicMood, setMusicMood] = useState<MusicMoodId>('energy');
   const [narrationSpeed, setNarrationSpeed] = useState<NarrationSpeed>(1.1);
   const [musicVolume, setMusicVolume] = useState<number>(0.45);
   const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
+  const [showWaveform, setShowWaveform] = useState<boolean>(true);
   const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
 
@@ -163,6 +191,7 @@ export function OneClickShortStudio() {
   const [recentShorts, setRecentShorts] = useState<SavedShortEntry[]>([]);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -170,6 +199,7 @@ export function OneClickShortStudio() {
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportEtaSec, setExportEtaSec] = useState<number | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [lastExportMeta, setLastExportMeta] = useState<ExportMeta | null>(null);
 
@@ -181,6 +211,40 @@ export function OneClickShortStudio() {
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
   const activeMixRef = useRef<ActiveMixSession | null>(null);
   const globalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+
+  // Refs for clean export cancellation & Blob URL unmount cleanup
+  const exportCancelledRef = useRef(false);
+  const exportRecorderRef = useRef<MediaRecorder | null>(null);
+  const exportRafRef = useRef<number | null>(null);
+  const exportMixRef = useRef<ActiveMixSession | null>(null);
+  const testAudioRef = useRef<HTMLAudioElement | null>(null);
+  const testAudioUrlRef = useRef<string | null>(null);
+  const globalBgUrlRef = useRef<string | null>(null);
+  const sceneBgUrlsRef = useRef<Record<number, string>>({});
+
+  useEffect(() => {
+    globalBgUrlRef.current = globalBgUrl;
+  }, [globalBgUrl]);
+
+  useEffect(() => {
+    sceneBgUrlsRef.current = sceneBgUrls;
+  }, [sceneBgUrls]);
+
+  // Revoke all lingering Blob URLs on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (globalBgUrlRef.current) URL.revokeObjectURL(globalBgUrlRef.current);
+      Object.values(sceneBgUrlsRef.current).forEach((u) => {
+        if (u) URL.revokeObjectURL(u);
+      });
+      if (testAudioUrlRef.current) URL.revokeObjectURL(testAudioUrlRef.current);
+      if (testAudioRef.current) {
+        testAudioRef.current.pause();
+        testAudioRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setRecentShorts(loadRecentShorts());
@@ -265,8 +329,9 @@ export function OneClickShortStudio() {
       globalBgImage,
       sceneBgImages,
       channelWatermark,
+      showWaveform,
     }),
-    [globalBgImage, sceneBgImages, channelWatermark]
+    [globalBgImage, sceneBgImages, channelWatermark, showWaveform]
   );
 
   const effectiveDurationSec = useMemo(
@@ -385,15 +450,29 @@ export function OneClickShortStudio() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const modelTime = Math.min(shortData.totalDurationSec, currentTime * narrationSpeed);
-    drawShortFrame(
-      ctx,
-      shortData,
-      modelTime,
-      visualStateRef.current,
-      captionStyle,
-      renderMediaOptions
-    );
-  }, [shortData, currentTime, captionStyle, narrationSpeed, renderMediaOptions]);
+    let waveformLevels: number[] | null = null;
+    if (showWaveform && isPlaying && activeMixRef.current?.analyser) {
+      const analyser = activeMixRef.current.analyser;
+      if (!freqDataRef.current || freqDataRef.current.length !== analyser.frequencyBinCount) {
+        freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      }
+      analyser.getByteFrequencyData(freqDataRef.current);
+      waveformLevels = Array.from(freqDataRef.current, (v) => v / 255);
+    }
+
+    drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle, {
+      ...renderMediaOptions,
+      waveformLevels,
+    });
+  }, [
+    shortData,
+    currentTime,
+    captionStyle,
+    narrationSpeed,
+    renderMediaOptions,
+    showWaveform,
+    isPlaying,
+  ]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -571,7 +650,7 @@ export function OneClickShortStudio() {
       setTopicInput(entry.shortData.topic);
       setShortData(entry.shortData);
       setOriginalShortData(entry.shortData);
-      setVoice(entry.voice);
+      setVoice(normalizeVoicePersona(entry.voice));
       setCaptionStyle(entry.captionStyle);
       setMusicMood(entry.musicMood);
       setNarrationSpeed(entry.narrationSpeed);
@@ -696,6 +775,87 @@ export function OneClickShortStudio() {
     }, 'image/png');
   }, [captionStyle, getSlug, renderMediaOptions, shortData]);
 
+  const handleTestVoice = useCallback(async () => {
+    if (isTestingVoice) return;
+    stopAllAudio();
+    setIsPlaying(false);
+    setIsTestingVoice(true);
+
+    if (testAudioRef.current) {
+      testAudioRef.current.pause();
+      testAudioRef.current = null;
+    }
+    if (testAudioUrlRef.current) {
+      URL.revokeObjectURL(testAudioUrlRef.current);
+      testAudioUrlRef.current = null;
+    }
+
+    const persona = VOICES.find((v) => v.id === voice) ?? VOICES[0];
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: persona.sample, voice }),
+      });
+      if (!res.ok) throw new Error('TTS failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      testAudioUrlRef.current = url;
+      const audio = new Audio(url);
+      testAudioRef.current = audio;
+      audio.onended = () => {
+        setIsTestingVoice(false);
+        if (testAudioUrlRef.current) {
+          URL.revokeObjectURL(testAudioUrlRef.current);
+          testAudioUrlRef.current = null;
+        }
+      };
+      audio.onerror = () => {
+        setIsTestingVoice(false);
+        if (testAudioUrlRef.current) {
+          URL.revokeObjectURL(testAudioUrlRef.current);
+          testAudioUrlRef.current = null;
+        }
+      };
+      await audio.play();
+    } catch {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(persona.sample);
+        u.lang = 'en-US';
+        u.rate = narrationSpeed;
+        u.onend = () => setIsTestingVoice(false);
+        u.onerror = () => setIsTestingVoice(false);
+        window.speechSynthesis.speak(u);
+      } else {
+        setIsTestingVoice(false);
+      }
+    }
+  }, [isTestingVoice, narrationSpeed, stopAllAudio, voice]);
+
+  const handleCancelExport = useCallback(() => {
+    exportCancelledRef.current = true;
+    if (exportRafRef.current) {
+      cancelAnimationFrame(exportRafRef.current);
+      exportRafRef.current = null;
+    }
+    if (exportRecorderRef.current && exportRecorderRef.current.state !== 'inactive') {
+      try {
+        exportRecorderRef.current.stop();
+      } catch {
+        // Ignore already-stopped recorder
+      }
+    }
+    if (exportMixRef.current) {
+      exportMixRef.current.stop();
+      exportMixRef.current = null;
+    }
+    exportRecorderRef.current = null;
+    setIsExporting(false);
+    setExportProgress(0);
+    setExportEtaSec(null);
+    setExportStatus('הייצוא בוטל והזיכרון נוקה.');
+  }, []);
+
   const handleExportVideo = useCallback(async () => {
     if (isExporting) return;
     const canvas = canvasRef.current;
@@ -705,9 +865,11 @@ export function OneClickShortStudio() {
     }
 
     stopAllAudio();
+    exportCancelledRef.current = false;
     setIsPlaying(false);
     setIsExporting(true);
     setExportProgress(0);
+    setExportEtaSec(Math.ceil(effectiveDurationSec));
     setLastExportMeta(null);
     setExportStatus('מכין קריינות ואודיו להטמעה באיכות HD...');
 
@@ -716,9 +878,16 @@ export function OneClickShortStudio() {
       rawBuf = await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
     }
 
+    if (exportCancelledRef.current) {
+      setIsExporting(false);
+      setExportEtaSec(null);
+      return;
+    }
+
     const ctx = canvas.getContext('2d');
     if (!ctx) {
       setIsExporting(false);
+      setExportEtaSec(null);
       return;
     }
 
@@ -741,6 +910,7 @@ export function OneClickShortStudio() {
         },
         offsetSec: 0,
       });
+      exportMixRef.current = mixSession;
 
       if (mixSession.mediaStream) {
         combinedStream = new MediaStream([
@@ -774,6 +944,7 @@ export function OneClickShortStudio() {
         ? new MediaRecorder(combinedStream, { mimeType: picked.mime })
         : new MediaRecorder(combinedStream);
     }
+    exportRecorderRef.current = recorder;
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (ev) => {
@@ -784,6 +955,17 @@ export function OneClickShortStudio() {
       if (mixSession) {
         mixSession.stop();
         mixSession = null;
+      }
+      exportMixRef.current = null;
+      exportRecorderRef.current = null;
+      if (exportRafRef.current) {
+        cancelAnimationFrame(exportRafRef.current);
+        exportRafRef.current = null;
+      }
+
+      if (exportCancelledRef.current) {
+        chunks.length = 0;
+        return;
       }
 
       const ext = picked.format === 'MP4' ? 'mp4' : 'webm';
@@ -808,6 +990,7 @@ export function OneClickShortStudio() {
         filename,
       });
       setExportProgress(100);
+      setExportEtaSec(0);
       setExportStatus(`הווידאו הורד בהצלחה (${picked.format} · ${picked.label})!`);
       setIsExporting(false);
     };
@@ -815,33 +998,43 @@ export function OneClickShortStudio() {
     recorder.start(200);
     const totalMs = effectiveDurationSec * 1000;
     const startMs = performance.now();
+    const exportFreqBuf = mixSession?.analyser
+      ? new Uint8Array(new ArrayBuffer(mixSession.analyser.frequencyBinCount))
+      : null;
 
     const renderExportFrame = (now: number) => {
+      if (exportCancelledRef.current) return;
+
       const elapsedMs = now - startMs;
       const elapsedSec = Math.min(effectiveDurationSec, elapsedMs / 1000);
       const modelTime = Math.min(shortData.totalDurationSec, elapsedSec * narrationSpeed);
-      drawShortFrame(
-        ctx,
-        shortData,
-        modelTime,
-        visualStateRef.current,
-        captionStyle,
-        renderMediaOptions
-      );
+
+      let waveformLevels: number[] | null = null;
+      if (showWaveform && mixSession?.analyser && exportFreqBuf) {
+        mixSession.analyser.getByteFrequencyData(exportFreqBuf);
+        waveformLevels = Array.from(exportFreqBuf, (v) => v / 255);
+      }
+
+      drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle, {
+        ...renderMediaOptions,
+        waveformLevels,
+      });
       setCurrentTime(elapsedSec);
 
       const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
+      const eta = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
       setExportProgress(pct);
+      setExportEtaSec(eta);
       setExportStatus(`מייצא ${picked.format} (${CANVAS_W}×${CANVAS_H})... ${pct}%`);
 
       if (elapsedMs < totalMs) {
-        requestAnimationFrame(renderExportFrame);
-      } else {
+        exportRafRef.current = requestAnimationFrame(renderExportFrame);
+      } else if (recorder.state !== 'inactive') {
         recorder.stop();
       }
     };
 
-    requestAnimationFrame(renderExportFrame);
+    exportRafRef.current = requestAnimationFrame(renderExportFrame);
   }, [
     captionStyle,
     effectiveDurationSec,
@@ -855,6 +1048,7 @@ export function OneClickShortStudio() {
     scaledScenes,
     sfxEnabled,
     shortData,
+    showWaveform,
     stopAllAudio,
     voice,
     voiceVolume,
@@ -1317,42 +1511,74 @@ export function OneClickShortStudio() {
                   <Mic className="h-4 w-4 text-cyan-300" />
                   <span className="text-sm font-bold text-white">קול קריינות (אנגלית)</span>
                 </div>
-                <select
-                  value={voice}
-                  onChange={(e) => {
-                    setVoice(e.target.value as VoiceId);
-                    ttsArrayBufferRef.current = null;
-                  }}
-                  disabled={isGenerating || isExporting}
-                  aria-label="בחירת קול קריינות"
-                  className="rounded-lg border border-white/12 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
-                >
-                  {VOICES.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={voice}
+                    onChange={(e) => {
+                      setVoice(e.target.value as VoiceId);
+                      ttsArrayBufferRef.current = null;
+                    }}
+                    disabled={isGenerating || isExporting}
+                    aria-label="בחירת קול קריינות"
+                    className="rounded-lg border border-white/12 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
+                  >
+                    {VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    id="test-voice-btn"
+                    dir="ltr"
+                    disabled={isTestingVoice || isExporting}
+                    onClick={() => void handleTestVoice()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    {isTestingVoice ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    )}
+                    <span>{isTestingVoice ? 'Playing...' : 'Test Voice'}</span>
+                  </button>
+                </div>
               </div>
 
               <div>
-                <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                     <Music className="h-3.5 w-3.5 text-purple-300" />
                     <span>מוזיקת רקע (Audio Ducking אוטומטי):</span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={isExporting}
-                    onClick={() => setSfxEnabled((v) => !v)}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                      sfxEnabled
-                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
-                        : 'border-white/10 bg-white/5 text-zinc-400'
-                    }`}
-                  >
-                    Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="toggle-waveform-btn"
+                      disabled={isExporting}
+                      onClick={() => setShowWaveform((v) => !v)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        showWaveform
+                          ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200'
+                          : 'border-white/10 bg-white/5 text-zinc-400'
+                      }`}
+                    >
+                      גלי קול (Waveform): {showWaveform ? 'פעיל' : 'כבוי'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() => setSfxEnabled((v) => !v)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        sfxEnabled
+                          ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                          : 'border-white/10 bg-white/5 text-zinc-400'
+                      }`}
+                    >
+                      Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -1854,11 +2080,31 @@ export function OneClickShortStudio() {
             </div>
 
             {(isExporting || exportProgress > 0) && (
-              <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
-                <div
-                  className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
-                  style={{ width: `${exportProgress}%` }}
-                />
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-200">
+                  <span className="font-mono font-bold">{exportProgress}%</span>
+                  {isExporting && exportEtaSec !== null && (
+                    <span className="text-zinc-300">
+                      זמן משוער נותר: <strong className="font-mono">~{exportEtaSec}s</strong>
+                    </span>
+                  )}
+                  {isExporting && (
+                    <button
+                      type="button"
+                      id="cancel-export-btn"
+                      onClick={handleCancelExport}
+                      className="rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                    >
+                      ביטול ייצוא
+                    </button>
+                  )}
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-150"
+                    style={{ width: `${exportProgress}%` }}
+                  />
+                </div>
               </div>
             )}
 

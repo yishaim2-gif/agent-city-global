@@ -6,7 +6,7 @@ export interface SavedShortEntry {
   id: string;
   savedAt: string;
   shortData: OneClickShortData;
-  voice: 'christopher' | 'jenny' | 'guy' | 'aria';
+  voice: 'deep' | 'energetic' | 'british' | 'calm' | 'christopher' | 'jenny' | 'guy' | 'aria';
   captionStyle: CaptionStyleId;
   musicMood: MusicMoodId;
   narrationSpeed: NarrationSpeed;

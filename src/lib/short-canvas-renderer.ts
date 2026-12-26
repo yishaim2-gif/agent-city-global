@@ -644,6 +644,57 @@ export interface RenderMediaOptions {
   globalBgImage?: HTMLImageElement | null;
   sceneBgImages?: Record<number, HTMLImageElement | null>;
   channelWatermark?: string;
+  showWaveform?: boolean;
+  waveformLevels?: number[] | null;
+}
+
+/**
+ * Draws refined, symmetrical dynamic audio waveform bars in a safe zone below
+ * captions so they react cleanly to live narration without blocking text or Shorts UI.
+ */
+function drawAudioWaveform(
+  ctx: CanvasRenderingContext2D,
+  accentHex: string,
+  levels: number[] | null | undefined,
+  timeSec: number
+) {
+  const barCount = 24;
+  const barWidth = 10;
+  const gap = 8;
+  const totalW = barCount * barWidth + (barCount - 1) * gap;
+  const startX = (CANVAS_W - totalW) / 2;
+  const centerY = CANVAS_H * 0.775; // Safe band between captions and bottom Shorts metadata
+  const maxBarH = 74;
+
+  ctx.save();
+  ctx.shadowColor = accentHex;
+  ctx.shadowBlur = 14;
+
+  for (let i = 0; i < barCount; i += 1) {
+    const mirrorDist = Math.abs(i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+    const envelope = 1 - mirrorDist * 0.55;
+
+    let norm: number;
+    if (levels && levels.length > 0) {
+      const idx = Math.floor(mirrorDist * Math.min(levels.length - 1, 14));
+      norm = Math.max(0.1, Math.min(1, levels[idx] ?? 0));
+    } else {
+      // Gentle resting shimmer when preview is paused
+      norm = 0.14 + 0.1 * (0.5 + 0.5 * Math.sin(timeSec * 2.4 + i * 0.55));
+    }
+
+    const barH = Math.max(8, norm * maxBarH * envelope);
+    const x = startX + i * (barWidth + gap);
+    const y = centerY - barH / 2;
+
+    ctx.fillStyle = norm > 0.62 ? '#ffffff' : accentHex;
+    ctx.globalAlpha = 0.55 + norm * 0.42;
+    ctx.beginPath();
+    ctx.roundRect(x, y, barWidth, barH, barWidth / 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -802,6 +853,11 @@ export function drawShortFrame(
 
   // 7. Viral styled captions in YouTube Shorts safe zone
   drawCaptions(ctx, short, scene, timeSec, captionStyle);
+
+  // 7.5 Optional real-time Audio Waveform visualizer (safe band below captions)
+  if (media?.showWaveform) {
+    drawAudioWaveform(ctx, scene.accentHex, media.waveformLevels, timeSec);
+  }
 
   // 8. Subtle footer credit above bottom safe margin (only when no custom watermark set)
   if (!media?.channelWatermark?.trim()) {
