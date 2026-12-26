@@ -434,6 +434,29 @@ export function OneClickShortStudio() {
     setTtsStatus('התסריט אופס לגרסה המקורית.');
   }, [originalShortData, stopAllAudio]);
 
+  const handleSelectHook = useCallback(
+    (hookId: 'A' | 'B' | 'C') => {
+      const target = shortData.hooks?.find((h) => h.id === hookId);
+      if (!target) return;
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      ttsArrayBufferRef.current = null;
+      setShortData((prev) => {
+        const nextScenes = prev.scenes.map((s, idx) =>
+          idx === 0 ? { ...s, text: target.text } : s
+        );
+        return {
+          ...recalculateShortData(prev, nextScenes),
+          activeHookId: hookId,
+          hookEnglish: target.text,
+        };
+      });
+      setTtsStatus(`הוחלף ל-Hook ${hookId} — לחצו "נגן" להאזנה לקריינות החדשה.`);
+    },
+    [shortData.hooks, stopAllAudio]
+  );
+
   const handleLoadRecent = useCallback(
     (entry: SavedShortEntry) => {
       stopAllAudio();
@@ -743,8 +766,20 @@ export function OneClickShortStudio() {
             <span className="inline-flex h-6 items-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/12 px-2 font-mono text-[11px] font-bold text-amber-200">
               Retention: {retention.totalScore}/100
             </span>
-            <span className="inline-flex h-6 items-center gap-1 rounded-md border border-purple-400/30 bg-purple-500/15 px-2 text-[11px] font-medium text-purple-200">
-              {shortData.source === 'gemini' ? 'Gemini AI' : 'מנוע ויראלי מובנה'}
+            <span
+              dir="ltr"
+              className={`inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[11px] font-bold ${
+                shortData.source === 'gemini'
+                  ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                  : 'border-purple-400/35 bg-purple-500/15 text-purple-200'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  shortData.source === 'gemini' ? 'bg-emerald-300' : 'bg-purple-300'
+                }`}
+              />
+              {shortData.source === 'gemini' ? 'AI Mode' : 'Fast Local Mode'}
             </span>
           </div>
 
@@ -1383,6 +1418,40 @@ export function OneClickShortStudio() {
 
         {/* STICKY 9:16 VERTICAL PREVIEW + DIRECT EXPORT BAR */}
         <div className="flex flex-col items-center lg:sticky lg:top-24">
+          {/* Quick Hook A / B / C Switcher Bar */}
+          {shortData.hooks && shortData.hooks.length > 0 && (
+            <div className="mb-3 w-full max-w-[320px] rounded-xl border border-white/10 bg-slate-950/80 p-2">
+              <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] font-semibold text-zinc-400">
+                <span>בדיקת Hook מהירה (A/B/C):</span>
+                <span dir="ltr" className="font-mono text-cyan-300">
+                  Active: {shortData.activeHookId ?? 'A'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {shortData.hooks.map((h) => {
+                  const isActive = (shortData.activeHookId ?? 'A') === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      id={`hook-switch-${h.id}`}
+                      disabled={isExporting}
+                      onClick={() => handleSelectHook(h.id)}
+                      title={h.text}
+                      className={`rounded-lg border py-1.5 text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        isActive
+                          ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100 shadow-sm shadow-cyan-500/20'
+                          : 'border-white/10 bg-zinc-900/70 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
+                      }`}
+                    >
+                      Hook {h.id}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="relative w-full max-w-[300px] overflow-hidden rounded-[2rem] border-4 border-zinc-800 bg-slate-950 shadow-2xl shadow-cyan-500/10">
             <canvas
               ref={canvasRef}

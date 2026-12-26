@@ -41,6 +41,11 @@ export interface TimedWord {
   isPowerWord: boolean;
 }
 
+export interface HookOption {
+  id: 'A' | 'B' | 'C';
+  text: string;
+}
+
 export interface OneClickShortData {
   id: string;
   topic: string;
@@ -48,6 +53,8 @@ export interface OneClickShortData {
   titleEnglish: string;
   hookEnglish: string;
   ctaEnglish: string;
+  hooks?: HookOption[];
+  activeHookId?: 'A' | 'B' | 'C';
   youtubeTitle: string;
   youtubeDescription: string;
   youtubeHashtags: string[];
@@ -267,42 +274,71 @@ export function buildSmartFallbackShort(
   const c2 = preset?.palette[1] ?? '#a855f7';
   const c3 = preset?.palette[2] ?? '#fbbf24';
 
+  const hooks: HookOption[] = [
+    {
+      id: 'A',
+      text: `Stop scrolling — ${cleanTopic} breaks every rule you know.`,
+    },
+    {
+      id: 'B',
+      text: `Wait a second — nobody tells you the truth about ${cleanTopic}.`,
+    },
+    {
+      id: 'C',
+      text: `You have been lied to about ${cleanTopic}. Watch this.`,
+    },
+  ];
+
   const scenes: ShortScene[] = [
     {
       sceneNumber: 1,
-      label: '⚡ HOOK (2s)',
-      text: `Stop scrolling — ${cleanTopic} is way crazier than you think.`,
-      durationSec: 3.6,
+      label: '⚡ HOOK (2.5s)',
+      text: hooks[0].text,
+      durationSec: 2.8,
       accentHex: c1,
       bgStart: '#020617',
       bgEnd: '#082f49',
+      iconType: 'lightning',
     },
     {
       sceneNumber: 2,
-      label: '🔄 PATTERN INTERRUPT',
-      text: `Wait — almost everyone misses the hidden detail in the first two seconds.`,
-      durationSec: 3.8,
+      label: '🔍 FACT 1 · INTERRUPT',
+      text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
+      durationSec: 5.8,
       accentHex: c2,
       bgStart: '#090d16',
       bgEnd: '#2e1065',
+      iconType: 'radar',
     },
     {
       sceneNumber: 3,
-      label: '💡 THE TWIST',
-      text: `Here is the truth: when the pattern flips, your brain locks onto it instantly.`,
-      durationSec: 4.0,
+      label: '🔄 FACT 2 · PATTERN SHIFT',
+      text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
+      durationSec: 6.2,
       accentHex: c3,
       bgStart: '#18181b',
       bgEnd: '#451a03',
+      iconType: 'prism',
     },
     {
       sceneNumber: 4,
+      label: '🤯 FACT 3 · THE TWIST',
+      text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
+      durationSec: 6.5,
+      accentHex: c1,
+      bgStart: '#020617',
+      bgEnd: '#0c4a6e',
+      iconType: 'lightning',
+    },
+    {
+      sceneNumber: 5,
       label: '🔁 LOOP & CTA',
-      text: `Comment your guess below, follow for more, and watch why you should—`,
-      durationSec: 3.8,
+      text: `Comment what surprised you most, hit follow, and replay to see why—`,
+      durationSec: 4.4,
       accentHex: '#34d399',
       bgStart: '#020617',
       bgEnd: '#064e3b',
+      iconType: 'loop',
     },
   ];
 
@@ -321,10 +357,12 @@ export function buildSmartFallbackShort(
     topic: cleanTopic,
     category,
     titleEnglish: shortTitle,
-    hookEnglish: scenes[0].text,
-    ctaEnglish: scenes[3].text,
-    youtubeTitle: `${shortTitle} 🤯`,
-    youtubeDescription: `${scenes[0].text}\n\nDid you catch the loop at the end? Drop your guess in the comments and subscribe for daily mind-blowing Shorts!`,
+    hookEnglish: hooks[0].text,
+    ctaEnglish: scenes[scenes.length - 1].text,
+    hooks,
+    activeHookId: 'A',
+    youtubeTitle: `${shortTitle} 🤯 #shorts`,
+    youtubeDescription: `${hooks[0].text}\n\nDid you catch the loop at the end? Drop your guess in the comments and subscribe for daily mind-blowing Shorts!`,
     youtubeHashtags: ['#shorts', '#viral', '#facts', catTag, '#didyouknow', '#mindblown'],
     totalDurationSec,
     scenes,
@@ -342,29 +380,20 @@ export async function generateOneClickShort(
   const cleanTopic = topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish;
   const key = geminiApiKey?.trim() ?? '';
 
-  if (!key) {
-    return buildSmartFallbackShort(cleanTopic, category);
-  }
-
   try {
-    const res = await fetch('/api/agents', {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (key) {
+      headers['x-gemini-api-key'] = key;
+    }
+
+    const res = await fetch('/api/short-script', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-gemini-api-key': key,
-      },
+      headers,
       body: JSON.stringify({
-        agent: 'scriptwriter',
         topic: cleanTopic,
-        style: 'ויזואלי / לופים ופיזיקה (Visual-First)',
-        selectedIdea: {
-          id: 1,
-          titleEnglish: cleanTopic,
-          hookEnglish: `Stop scrolling — ${cleanTopic}`,
-          summaryHebrew: cleanTopic,
-          loopMechanicEnglish: 'Seamless loopable ending connecting back to the opening hook.',
-          viralScore: 92,
-        },
+        category,
       }),
     });
 
@@ -373,13 +402,26 @@ export async function generateOneClickShort(
     }
 
     const json = (await res.json()) as {
-      data?: {
-        scenes?: Array<{ sceneNumber: number; narrationEnglish: string; durationSec: number }>;
+      mode?: 'ai' | 'local';
+      topic?: string;
+      category?: string;
+      scenes?: Array<{
+        sceneNumber: number;
+        label: string;
+        text: string;
+        durationSec: number;
+        iconType?: SceneIconType;
+      }>;
+      hooks?: HookOption[];
+      youtube?: {
+        title: string;
+        description: string;
+        hashtags: string[];
       };
     };
 
-    const rawScenes = json.data?.scenes;
-    if (!rawScenes || rawScenes.length < 2) {
+    const rawScenes = json.scenes;
+    if (!rawScenes || rawScenes.length < 3) {
       return buildSmartFallbackShort(cleanTopic, category);
     }
 
@@ -387,24 +429,21 @@ export async function generateOneClickShort(
       ['#22d3ee', '#020617', '#082f49'],
       ['#c084fc', '#090d16', '#2e1065'],
       ['#fbbf24', '#18181b', '#451a03'],
+      ['#38bdf8', '#020617', '#0c4a6e'],
       ['#34d399', '#020617', '#064e3b'],
     ];
 
-    const labels = ['⚡ HOOK (2s)', '🔄 PATTERN INTERRUPT', '💡 THE TWIST', '🔁 LOOP & CTA'];
-
-    const scenes: ShortScene[] = rawScenes.slice(0, 4).map((s, idx) => {
+    const scenes: ShortScene[] = rawScenes.slice(0, 5).map((s, idx) => {
       const pal = palettes[idx % palettes.length];
-      const text = s.narrationEnglish.trim();
-      const wordCount = text.split(/\s+/).length;
-      const durationSec = Math.max(2.8, Math.min(5.2, Number((wordCount * 0.42).toFixed(1))));
       return {
         sceneNumber: idx + 1,
-        label: labels[idx] ?? `PART ${idx + 1}`,
-        text,
-        durationSec,
+        label: s.label || `PART ${idx + 1}`,
+        text: s.text.trim(),
+        durationSec: Math.max(1.8, Math.min(12, Number(s.durationSec) || 4.5)),
         accentHex: pal[0],
         bgStart: pal[1],
         bgEnd: pal[2],
+        iconType: s.iconType,
       };
     });
 
@@ -414,22 +453,37 @@ export async function generateOneClickShort(
     const words = buildTimedWords(scenes);
     const fullScriptEnglish = scenes.map((s) => s.text).join(' ');
     const catTag = `#${category.replace(/[^a-zA-Z0-9]/g, '')}`;
+    const hooks: HookOption[] =
+      Array.isArray(json.hooks) && json.hooks.length >= 3
+        ? json.hooks.slice(0, 3)
+        : [
+            { id: 'A', text: scenes[0].text },
+            { id: 'B', text: `Wait a second — nobody tells you the truth about ${cleanTopic}.` },
+            { id: 'C', text: `You have been lied to about ${cleanTopic}. Watch this.` },
+          ];
 
     return {
       id: `short-${Date.now()}`,
       topic: cleanTopic,
       category,
       titleEnglish: cleanTopic,
-      hookEnglish: scenes[0].text,
+      hookEnglish: hooks[0].text,
       ctaEnglish: scenes[scenes.length - 1].text,
-      youtubeTitle: `${cleanTopic} 🤯`,
-      youtubeDescription: `${scenes[0].text}\n\nWatch until the loop! Comment below and subscribe for more.`,
-      youtubeHashtags: ['#shorts', '#viral', '#facts', catTag, '#didyouknow', '#mindblown'],
+      hooks,
+      activeHookId: 'A',
+      youtubeTitle: json.youtube?.title || `${cleanTopic} 🤯 #shorts`,
+      youtubeDescription:
+        json.youtube?.description ||
+        `${scenes[0].text}\n\nWatch until the loop! Comment below and subscribe for more.`,
+      youtubeHashtags:
+        json.youtube?.hashtags && json.youtube.hashtags.length > 0
+          ? json.youtube.hashtags
+          : ['#shorts', '#viral', '#facts', catTag, '#didyouknow', '#mindblown'],
       totalDurationSec,
       scenes,
       words,
       fullScriptEnglish,
-      source: 'gemini',
+      source: json.mode === 'ai' ? 'gemini' : 'fallback',
     };
   } catch {
     return buildSmartFallbackShort(cleanTopic, category);
