@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Copy,
   Download,
+  Edit3,
+  Gauge,
+  History,
   ImageDown,
   Loader2,
   Mic,
@@ -13,21 +17,36 @@ import {
   Shuffle,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Type,
+  Undo2,
   Volume2,
   VolumeX,
   Wand2,
   Video,
+  Zap,
 } from 'lucide-react';
 import {
+  analyzeRetentionScore,
+  autoOptimizeShort,
   buildSmartFallbackShort,
   generateOneClickShort,
   getRandomPreset,
   ONE_CLICK_PRESETS,
+  recalculateShortData,
+  SCENE_ICON_OPTIONS,
   VIRAL_CATEGORIES,
   type OneClickShortData,
+  type SceneIconType,
+  type ShortScene,
   type ViralCategory,
 } from '@/lib/one-click-short';
+import {
+  deleteRecentShort,
+  loadRecentShorts,
+  upsertRecentShort,
+  type SavedShortEntry,
+} from '@/lib/recent-shorts';
 import {
   CANVAS_H,
   CANVAS_W,
@@ -76,6 +95,11 @@ export function OneClickShortStudio() {
   const [shortData, setShortData] = useState<OneClickShortData>(() =>
     buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
   );
+  const [originalShortData, setOriginalShortData] = useState<OneClickShortData>(() =>
+    buildSmartFallbackShort(ONE_CLICK_PRESETS[0].topicEnglish, ONE_CLICK_PRESETS[0].category)
+  );
+  const [editingSceneNumber, setEditingSceneNumber] = useState<number | null>(null);
+  const [recentShorts, setRecentShorts] = useState<SavedShortEntry[]>([]);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -96,6 +120,10 @@ export function OneClickShortStudio() {
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
   const activeMixRef = useRef<ActiveMixSession | null>(null);
 
+  useEffect(() => {
+    setRecentShorts(loadRecentShorts());
+  }, []);
+
   const effectiveDurationSec = useMemo(
     () => Number((shortData.totalDurationSec / narrationSpeed).toFixed(2)),
     [shortData.totalDurationSec, narrationSpeed]
@@ -108,6 +136,11 @@ export function OneClickShortStudio() {
         durationSec: s.durationSec / narrationSpeed,
       })),
     [shortData.scenes, narrationSpeed]
+  );
+
+  const retention = useMemo(
+    () => analyzeRetentionScore(shortData, narrationSpeed),
+    [shortData, narrationSpeed]
   );
 
   const categoryPresets = useMemo(
@@ -248,6 +281,33 @@ export function OneClickShortStudio() {
     };
   }, [stopAllAudio]);
 
+  const persistShortSnapshot = useCallback(
+    (data: OneClickShortData) => {
+      const entry: SavedShortEntry = {
+        id: data.id,
+        savedAt: new Date().toISOString(),
+        shortData: data,
+        voice,
+        captionStyle,
+        musicMood,
+        narrationSpeed,
+        musicVolume,
+        voiceVolume,
+        sfxEnabled,
+      };
+      setRecentShorts((prev) => upsertRecentShort(prev, entry));
+    },
+    [
+      captionStyle,
+      musicMood,
+      musicVolume,
+      narrationSpeed,
+      sfxEnabled,
+      voice,
+      voiceVolume,
+    ]
+  );
+
   const handleOneClickGenerate = useCallback(
     async (overrideTopic?: string, overrideCategory?: ViralCategory) => {
       const targetTopic =
@@ -259,6 +319,7 @@ export function OneClickShortStudio() {
       setIsPlaying(false);
       setCurrentTime(0);
       setExportStatus(null);
+      setEditingSceneNumber(null);
       ttsArrayBufferRef.current = null;
 
       const settings = loadStudioSettings();
@@ -268,6 +329,8 @@ export function OneClickShortStudio() {
         settings.geminiApiKey
       );
       setShortData(generated);
+      setOriginalShortData(generated);
+      persistShortSnapshot(generated);
 
       const buf = await fetchTtsBuffer(generated.fullScriptEnglish, voice);
       setIsGenerating(false);
@@ -277,6 +340,7 @@ export function OneClickShortStudio() {
     },
     [
       fetchTtsBuffer,
+      persistShortSnapshot,
       selectedCategory,
       startMixedAudio,
       stopAllAudio,
@@ -284,6 +348,86 @@ export function OneClickShortStudio() {
       voice,
     ]
   );
+
+  const handleAutoOptimize = useCallback(() => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    ttsArrayBufferRef.current = null;
+    const { short: optimized, recommendedSpeed } = autoOptimizeShort(shortData);
+    setShortData(optimized);
+    setNarrationSpeed(recommendedSpeed);
+    persistShortSnapshot(optimized);
+    setTtsStatus('ה-Hook והקצב שודרגו אוטומטית! לחצו "נגן" להאזנה.');
+  }, [persistShortSnapshot, shortData, stopAllAudio]);
+
+  const handleUpdateScene = useCallback(
+    (sceneNumber: number, patch: Partial<ShortScene>) => {
+      setShortData((prev) => {
+        const nextScenes = prev.scenes.map((s) =>
+          s.sceneNumber === sceneNumber ? { ...s, ...patch } : s
+        );
+        const updated = recalculateShortData(prev, nextScenes);
+        if (patch.text !== undefined) {
+          ttsArrayBufferRef.current = null;
+        }
+        return updated;
+      });
+    },
+    []
+  );
+
+  const handleResetScript = useCallback(() => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setEditingSceneNumber(null);
+    ttsArrayBufferRef.current = null;
+    setShortData(originalShortData);
+    setTtsStatus('התסריט אופס לגרסה המקורית.');
+  }, [originalShortData, stopAllAudio]);
+
+  const handleLoadRecent = useCallback(
+    (entry: SavedShortEntry) => {
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setEditingSceneNumber(null);
+      ttsArrayBufferRef.current = null;
+      setSelectedCategory(entry.shortData.category);
+      setTopicInput(entry.shortData.topic);
+      setShortData(entry.shortData);
+      setOriginalShortData(entry.shortData);
+      setVoice(entry.voice);
+      setCaptionStyle(entry.captionStyle);
+      setMusicMood(entry.musicMood);
+      setNarrationSpeed(entry.narrationSpeed);
+      setMusicVolume(entry.musicVolume);
+      setVoiceVolume(entry.voiceVolume);
+      setSfxEnabled(entry.sfxEnabled);
+      setTtsStatus(`נטען מהיסטוריה: "${entry.shortData.titleEnglish}"`);
+    },
+    [stopAllAudio]
+  );
+
+  const handleDuplicateRecent = useCallback((entry: SavedShortEntry) => {
+    const newId = `short-${Date.now()}`;
+    const cloned: SavedShortEntry = {
+      ...entry,
+      id: newId,
+      savedAt: new Date().toISOString(),
+      shortData: {
+        ...entry.shortData,
+        id: newId,
+        titleEnglish: `${entry.shortData.titleEnglish} (Copy)`,
+      },
+    };
+    setRecentShorts((prev) => upsertRecentShort(prev, cloned));
+  }, []);
+
+  const handleDeleteRecent = useCallback((id: string) => {
+    setRecentShorts((prev) => deleteRecentShort(prev, id));
+  }, []);
 
   const handleSurpriseMe = useCallback(() => {
     const preset = getRandomPreset(topicInput);
@@ -849,39 +993,234 @@ export function OneClickShortStudio() {
             </div>
           </div>
 
-          {/* Generated Script & Hook Breakdown */}
+          {/* Retention Score (Viral & Shorts Pace Meter) */}
+          <div className="rounded-xl border border-amber-400/25 bg-gradient-to-l from-amber-500/8 via-slate-950/80 to-cyan-500/8 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 font-mono text-sm font-black text-amber-200">
+                  {retention.totalScore}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Gauge className="h-4 w-4 text-amber-300" />
+                    <h3 className="text-sm font-bold text-white">
+                      מדד ויראליות ושימור צפיות ({retention.grade})
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    קצב: <span className="font-mono text-zinc-200">{retention.wordsPerSec}</span> מילים/שנ׳ (יעד 2.6–3.2) · אורך: <span className="font-mono text-zinc-200">{retention.effectiveDurationSec}s</span>
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                id="auto-optimize-btn"
+                disabled={isExporting}
+                onClick={handleAutoOptimize}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-400/20 px-3 py-1.5 text-xs font-bold text-amber-100 transition-colors hover:bg-amber-400/30 disabled:opacity-50 cursor-pointer"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>שפר Hook וקצב אוטומטית</span>
+              </button>
+            </div>
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  retention.totalScore >= 85
+                    ? 'bg-gradient-to-l from-emerald-400 to-cyan-400'
+                    : retention.totalScore >= 65
+                      ? 'bg-gradient-to-l from-amber-400 to-cyan-400'
+                      : 'bg-gradient-to-l from-rose-400 to-amber-400'
+                }`}
+                style={{ width: `${retention.totalScore}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                <span className="block text-zinc-400">Hook</span>
+                <span className="font-mono font-bold text-cyan-200">{retention.hookScore}/30</span>
+              </div>
+              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                <span className="block text-zinc-400">קצב מילים</span>
+                <span className="font-mono font-bold text-purple-200">{retention.paceScore}/25</span>
+              </div>
+              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                <span className="block text-zinc-400">אורך Shorts</span>
+                <span className="font-mono font-bold text-amber-200">{retention.durationScore}/25</span>
+              </div>
+              <div className="rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-center">
+                <span className="block text-zinc-400">סיום Loop</span>
+                <span className="font-mono font-bold text-emerald-200">{retention.loopScore}/20</span>
+              </div>
+            </div>
+
+            <ul className="space-y-1 text-[11px] leading-relaxed text-zinc-300">
+              {retention.tipsHebrew.map((tip) => (
+                <li key={tip} className="flex items-start gap-1.5">
+                  <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300" />
+                  <span>{tip}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* Quick Scene Editor & Script Breakdown */}
           <div className="rounded-xl border border-white/10 bg-slate-950/75 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-cyan-300" />
                 <h3 className="text-sm font-bold text-white">
-                  תסריט הסרטון ({effectiveDurationSec} שניות ב-{narrationSpeed}x · Loopable)
+                  עורך סצנות מהיר ({effectiveDurationSec} שנ׳ ב-{narrationSpeed}x · לחצו על סצנה לעריכה)
                 </h3>
               </div>
-              <CopyButton
-                text={shortData.fullScriptEnglish}
-                label="העתק תסריט באנגלית"
-                size="xs"
-              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={handleResetScript}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <Undo2 className="h-3 w-3" />
+                  <span>אפס לתסריט המקורי</span>
+                </button>
+                <CopyButton
+                  text={shortData.fullScriptEnglish}
+                  label="העתק תסריט באנגלית"
+                  size="xs"
+                />
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {shortData.scenes.map((scene) => (
-                <div
-                  key={scene.sceneNumber}
-                  className="rounded-lg border border-white/8 bg-black/35 p-3"
-                >
-                  <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
-                    <span dir="ltr" className="font-semibold text-cyan-300">
-                      {scene.label}
-                    </span>
-                    <span className="font-mono">{scene.durationSec}s</span>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {shortData.scenes.map((scene) => {
+                const isEditing = editingSceneNumber === scene.sceneNumber;
+                const defaultIcon: SceneIconType =
+                  scene.sceneNumber === 1
+                    ? 'lightning'
+                    : scene.sceneNumber === 2
+                      ? 'radar'
+                      : scene.sceneNumber === 3
+                        ? 'prism'
+                        : 'loop';
+
+                return (
+                  <div
+                    key={scene.sceneNumber}
+                    className={`rounded-lg border p-3 transition-colors ${
+                      isEditing
+                        ? 'border-cyan-400/60 bg-cyan-500/8 sm:col-span-2'
+                        : 'border-white/8 bg-black/35 hover:border-white/20'
+                    }`}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                      <span dir="ltr" className="font-semibold text-cyan-300">
+                        {scene.label}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono">{scene.durationSec}s</span>
+                        <button
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() =>
+                            setEditingSceneNumber(isEditing ? null : scene.sceneNumber)
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-zinc-200 hover:border-cyan-400/40 hover:text-cyan-100 cursor-pointer"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>{isEditing ? 'סגור' : 'ערוך'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="mt-2 space-y-2.5">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <div>
+                            <label className="mb-1 block text-[10px] text-zinc-400">
+                              כותרת סצנה קצרה
+                            </label>
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={scene.label}
+                              onChange={(e) =>
+                                handleUpdateScene(scene.sceneNumber, { label: e.target.value })
+                              }
+                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[10px] text-zinc-400">
+                              אייקון וקטורי
+                            </label>
+                            <select
+                              value={scene.iconType ?? defaultIcon}
+                              onChange={(e) =>
+                                handleUpdateScene(scene.sceneNumber, {
+                                  iconType: e.target.value as SceneIconType,
+                                })
+                              }
+                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-cyan-400/60 focus:outline-none"
+                            >
+                              {SCENE_ICON_OPTIONS.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[10px] text-zinc-400">
+                              משך סצנה (שניות)
+                            </label>
+                            <input
+                              type="number"
+                              min={1.5}
+                              max={20}
+                              step={0.2}
+                              value={scene.durationSec}
+                              onChange={(e) =>
+                                handleUpdateScene(scene.sceneNumber, {
+                                  durationSec: Number(e.target.value),
+                                })
+                              }
+                              className="w-full rounded-lg border border-white/12 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="mb-1 block text-[10px] text-zinc-400">
+                            טקסט באנגלית (מתעדכן מיידית ב-Canvas)
+                          </label>
+                          <textarea
+                            rows={2}
+                            dir="ltr"
+                            value={scene.text}
+                            onChange={(e) =>
+                              handleUpdateScene(scene.sceneNumber, { text: e.target.value })
+                            }
+                            className="w-full rounded-lg border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs leading-relaxed text-white focus:border-cyan-400/60 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <p
+                        dir="ltr"
+                        onClick={() => !isExporting && setEditingSceneNumber(scene.sceneNumber)}
+                        className="cursor-pointer text-left text-xs leading-relaxed text-zinc-100"
+                      >
+                        {scene.text}
+                      </p>
+                    )}
                   </div>
-                  <p dir="ltr" className="text-left text-xs leading-relaxed text-zinc-100">
-                    {scene.text}
-                  </p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -1049,6 +1388,91 @@ export function OneClickShortStudio() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Saved Recent Shorts History (localStorage) */}
+      <div className="mt-6 border-t border-white/10 pt-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-cyan-300" />
+            <h3 className="text-sm font-bold text-white">
+              היסטוריית סרטונים שמורה (Recent Shorts · {recentShorts.length})
+            </h3>
+          </div>
+          <span className="text-[11px] text-zinc-500">
+            נשמר אוטומטית בדפדפן (localStorage) כולל קול, מוזיקה וסגנון כתוביות
+          </span>
+        </div>
+
+        {recentShorts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/12 bg-slate-950/40 px-4 py-5 text-center text-xs text-zinc-500">
+            עדיין לא נוצרו סרטונים. לחצו על &quot;צור סרטון בלחיצה אחת&quot; או &quot;הפתע אותי&quot; כדי לשמור כאן אוטומטית.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {recentShorts.map((entry) => {
+              const savedDate = new Date(entry.savedAt).toLocaleString('he-IL', {
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              });
+              return (
+                <div
+                  key={entry.id}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-white/10 bg-slate-950/75 p-3 transition-colors hover:border-cyan-400/35"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+                      <span dir="ltr" className="rounded bg-white/8 px-1.5 py-0.5 text-cyan-200">
+                        {entry.shortData.category}
+                      </span>
+                      <span>{savedDate}</span>
+                    </div>
+                    <p
+                      dir="ltr"
+                      className="mt-1.5 truncate text-left text-xs font-bold text-white"
+                    >
+                      {entry.shortData.titleEnglish}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-zinc-500">
+                      {entry.voice} · {entry.musicMood} · {entry.captionStyle} · {entry.narrationSpeed}x
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 border-t border-white/8 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleLoadRecent(entry)}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/30 cursor-pointer"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>טען</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDuplicateRecent(entry)}
+                      aria-label="שכפל סרטון"
+                      title="שכפל"
+                      className="rounded-lg border border-white/10 bg-zinc-900 p-1.5 text-zinc-300 hover:border-white/25 hover:text-white cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRecent(entry.id)}
+                      aria-label="מחק סרטון"
+                      title="מחק"
+                      className="rounded-lg border border-white/10 bg-zinc-900 p-1.5 text-zinc-400 hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-200 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );

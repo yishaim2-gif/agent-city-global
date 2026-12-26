@@ -1,4 +1,9 @@
-import type { OneClickShortData, ShortScene, ViralCategory } from '@/lib/one-click-short';
+import type {
+  OneClickShortData,
+  SceneIconType,
+  ShortScene,
+  ViralCategory,
+} from '@/lib/one-click-short';
 
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
@@ -369,7 +374,8 @@ function drawCentralVectorIcon(
   ctx: CanvasRenderingContext2D,
   sceneNumber: number,
   accentHex: string,
-  timeSec: number
+  timeSec: number,
+  iconType?: SceneIconType
 ) {
   const cx = CANVAS_W / 2;
   const cy = CANVAS_H * 0.34;
@@ -404,7 +410,13 @@ function drawCentralVectorIcon(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const variant = ((sceneNumber - 1) % 4) + 1;
+  const variantMap: Record<SceneIconType, number> = {
+    lightning: 1,
+    radar: 2,
+    prism: 3,
+    loop: 4,
+  };
+  const variant = iconType ? variantMap[iconType] : ((sceneNumber - 1) % 4) + 1;
   if (variant === 1) {
     // Lightning bolt (Hook)
     ctx.beginPath();
@@ -642,7 +654,7 @@ export function drawShortFrame(
   drawCategoryBackground(ctx, short.category, scene, timeSec, state);
 
   // 2. Central animated vector icon for the scene
-  drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec);
+  drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec, scene.iconType);
 
   // 3. Cinematic radial vignette
   drawCinematicVignette(ctx);

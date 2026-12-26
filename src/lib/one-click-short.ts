@@ -13,6 +13,15 @@ export interface OneClickPreset {
   palette: [string, string, string];
 }
 
+export type SceneIconType = 'lightning' | 'radar' | 'prism' | 'loop';
+
+export const SCENE_ICON_OPTIONS: Array<{ id: SceneIconType; label: string }> = [
+  { id: 'lightning', label: '⚡ ברק (Hook)' },
+  { id: 'radar', label: '👁️ רדאר / עין' },
+  { id: 'prism', label: '💎 פריזמה (טוויסט)' },
+  { id: 'loop', label: '🔁 לופ אינסופי' },
+];
+
 export interface ShortScene {
   sceneNumber: number;
   label: string;
@@ -21,6 +30,7 @@ export interface ShortScene {
   accentHex: string;
   bgStart: string;
   bgEnd: string;
+  iconType?: SceneIconType;
 }
 
 export interface TimedWord {
@@ -425,3 +435,223 @@ export async function generateOneClickShort(
     return buildSmartFallbackShort(cleanTopic, category);
   }
 }
+
+export interface RetentionAnalysis {
+  totalScore: number;
+  grade: 'מצוין ל-Shorts' | 'חזק מאוד' | 'טוב — ניתן לשדרג' | 'זקוק לחיזוק';
+  hookScore: number;
+  paceScore: number;
+  durationScore: number;
+  loopScore: number;
+  wordsPerSec: number;
+  totalWords: number;
+  effectiveDurationSec: number;
+  tipsHebrew: string[];
+}
+
+export function recalculateShortData(
+  short: OneClickShortData,
+  updatedScenes: ShortScene[]
+): OneClickShortData {
+  const normalizedScenes = updatedScenes.map((s, idx) => ({
+    ...s,
+    sceneNumber: idx + 1,
+    durationSec: Math.max(1.5, Math.min(20, Number(s.durationSec) || 3.5)),
+  }));
+  const totalDurationSec = Number(
+    normalizedScenes.reduce((sum, s) => sum + s.durationSec, 0).toFixed(1)
+  );
+  const words = buildTimedWords(normalizedScenes);
+  const fullScriptEnglish = normalizedScenes.map((s) => s.text.trim()).join(' ');
+  return {
+    ...short,
+    scenes: normalizedScenes,
+    totalDurationSec,
+    words,
+    fullScriptEnglish,
+    hookEnglish: normalizedScenes[0]?.text ?? short.hookEnglish,
+    ctaEnglish:
+      normalizedScenes[normalizedScenes.length - 1]?.text ?? short.ctaEnglish,
+  };
+}
+
+export function analyzeRetentionScore(
+  short: OneClickShortData,
+  speed = 1.0
+): RetentionAnalysis {
+  const effectiveDurationSec = Number(
+    Math.max(0.5, short.totalDurationSec / Math.max(0.5, speed)).toFixed(1)
+  );
+  const allWords = short.fullScriptEnglish
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const totalWords = allWords.length;
+  const wordsPerSec = Number((totalWords / effectiveDurationSec).toFixed(2));
+
+  // 1. Hook strength (0–30)
+  const hookText = (short.scenes[0]?.text ?? short.hookEnglish).trim();
+  const hookLower = hookText.toLowerCase();
+  const hookWords = hookText.split(/\s+/).filter(Boolean).length;
+  const hookTriggers = [
+    'stop',
+    'wait',
+    'never',
+    'secret',
+    'why',
+    'how',
+    'watch',
+    'truth',
+    'impossible',
+    'crazy',
+    'nobody',
+    'brain',
+    'mistake',
+    'shocking',
+  ];
+  const matchedTriggers = hookTriggers.filter((t) => hookLower.includes(t)).length;
+  let hookScore = 10 + Math.min(12, matchedTriggers * 5);
+  if (hookText.includes('—') || hookText.includes('!') || hookText.includes('?')) {
+    hookScore += 4;
+  }
+  if (hookWords >= 6 && hookWords <= 16) hookScore += 4;
+  hookScore = Math.min(30, hookScore);
+
+  // 2. Pace — words per second (target 2.6–3.2 WPS) (0–25)
+  let paceScore = 25;
+  if (wordsPerSec < 2.6) {
+    const gap = 2.6 - wordsPerSec;
+    paceScore = Math.max(6, Math.round(25 - gap * 16));
+  } else if (wordsPerSec > 3.2) {
+    const gap = wordsPerSec - 3.2;
+    paceScore = Math.max(8, Math.round(25 - gap * 14));
+  }
+
+  // 3. Ideal duration (target 25–45s for YouTube Shorts) (0–25)
+  let durationScore = 25;
+  if (effectiveDurationSec < 25) {
+    const gap = 25 - effectiveDurationSec;
+    durationScore = Math.max(10, Math.round(25 - gap * 0.9));
+  } else if (effectiveDurationSec > 45) {
+    const gap = effectiveDurationSec - 45;
+    durationScore = Math.max(8, Math.round(25 - gap * 1.1));
+  }
+
+  // 4. Seamless loop & CTA ending (0–20)
+  const lastText = (
+    short.scenes[short.scenes.length - 1]?.text ?? short.ctaEnglish
+  )
+    .trim()
+    .toLowerCase();
+  let loopScore = 6;
+  if (lastText.endsWith('—') || lastText.endsWith('...')) loopScore += 7;
+  if (
+    lastText.includes('watch') ||
+    lastText.includes('loop') ||
+    lastText.includes('again') ||
+    lastText.includes('why')
+  ) {
+    loopScore += 4;
+  }
+  if (
+    lastText.includes('comment') ||
+    lastText.includes('follow') ||
+    lastText.includes('subscribe') ||
+    lastText.includes('guess')
+  ) {
+    loopScore += 3;
+  }
+  loopScore = Math.min(20, loopScore);
+
+  const totalScore = Math.max(
+    0,
+    Math.min(100, hookScore + paceScore + durationScore + loopScore)
+  );
+
+  const grade: RetentionAnalysis['grade'] =
+    totalScore >= 88
+      ? 'מצוין ל-Shorts'
+      : totalScore >= 74
+        ? 'חזק מאוד'
+        : totalScore >= 58
+          ? 'טוב — ניתן לשדרג'
+          : 'זקוק לחיזוק';
+
+  const tipsHebrew: string[] = [];
+  if (hookScore < 24) {
+    tipsHebrew.push('חזקו את ה-Hook בפתיחה עם מילת עצירה כמו Stop, Wait או Why.');
+  }
+  if (wordsPerSec < 2.6) {
+    tipsHebrew.push(`הקצב איטי מעט (${wordsPerSec} מילים/שנ׳). היעד המומלץ הוא 2.6–3.2 — נסו להעלות מהירות או לקצר משכים.`);
+  } else if (wordsPerSec > 3.2) {
+    tipsHebrew.push(`הקצב מהיר מדי (${wordsPerSec} מילים/שנ׳). האטו מעט כדי שהצופים יספיקו לקרוא.`);
+  }
+  if (effectiveDurationSec < 25) {
+    tipsHebrew.push(`הסרטון קצר (${effectiveDurationSec} שנ׳). אורך אידיאלי לשימור גבוה הוא 25–45 שניות.`);
+  } else if (effectiveDurationSec > 45) {
+    tipsHebrew.push(`הסרטון ארוך (${effectiveDurationSec} שנ׳). צמצמו ל-25–45 שניות למקסימום השלמת צפייה.`);
+  }
+  if (loopScore < 16) {
+    tipsHebrew.push('סיימו עם משפט פתוח או מקף (—) שמתחבר חזרה לפתיחה ליצירת Loop חלק.');
+  }
+  if (tipsHebrew.length === 0) {
+    tipsHebrew.push('מבנה ויראלי חזק! Hook חד, קצב אידיאלי וסיום שמושך צפייה חוזרת.');
+  }
+
+  return {
+    totalScore,
+    grade,
+    hookScore,
+    paceScore,
+    durationScore,
+    loopScore,
+    wordsPerSec,
+    totalWords,
+    effectiveDurationSec,
+    tipsHebrew,
+  };
+}
+
+export function autoOptimizeShort(short: OneClickShortData): {
+  short: OneClickShortData;
+  recommendedSpeed: 1.1;
+} {
+  const scenes = short.scenes.map((s) => ({ ...s }));
+  const targetWpsAtSpeed = 2.9 * 1.1; // Because preview/export runs at 1.1x
+
+  // 1. Punch up Hook if missing strong opener
+  if (scenes[0]) {
+    const h = scenes[0].text.trim();
+    if (!/^(stop|wait|never|why|watch)/i.test(h)) {
+      scenes[0].text = `Stop scrolling — ${h.charAt(0).toLowerCase()}${h.slice(1)}`;
+    }
+    scenes[0].iconType = scenes[0].iconType ?? 'lightning';
+  }
+
+  // 2. Make ending seamlessly loopable with CTA
+  const lastIdx = scenes.length - 1;
+  if (lastIdx >= 1) {
+    const last = scenes[lastIdx].text.trim();
+    if (!last.endsWith('—') && !last.endsWith('...')) {
+      const cleaned = last.replace(/[.!?]+$/, '');
+      scenes[lastIdx].text = `${cleaned} — which is exactly why you should—`;
+    }
+    scenes[lastIdx].iconType = scenes[lastIdx].iconType ?? 'loop';
+  }
+
+  // 3. Tune each scene's duration so effective pace at 1.1x lands inside 2.6–3.2 WPS
+  const tunedScenes = scenes.map((s) => {
+    const wc = s.text.trim().split(/\s+/).filter(Boolean).length;
+    const idealDur = Math.max(2.6, Math.min(8.5, Number((wc / targetWpsAtSpeed).toFixed(1))));
+    return {
+      ...s,
+      durationSec: idealDur,
+    };
+  });
+
+  return {
+    short: recalculateShortData(short, tunedScenes),
+    recommendedSpeed: 1.1,
+  };
+}
+
