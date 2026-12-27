@@ -286,6 +286,13 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatTimeMMSS(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function OneClickShortStudio() {
   const [selectedCategory, setSelectedCategory] = useState<ViralCategory>(
     ONE_CLICK_PRESETS[0].category
@@ -344,6 +351,7 @@ export function OneClickShortStudio() {
   const [showUploadGuide, setShowUploadGuide] = useState(false);
   const [guideChecked, setGuideChecked] = useState<Record<number, boolean>>({});
   const [activeChannelPresetId, setActiveChannelPresetId] = useState<string | null>(null);
+  const [previewingSceneNumber, setPreviewingSceneNumber] = useState<number | null>(null);
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
@@ -1156,6 +1164,156 @@ export function OneClickShortStudio() {
     setIsPlaying(true);
     void startMixedAudio(null, 0, null, activeData, activeBuffers);
   }, [narrationSpeed, shortData, startMixedAudio, stopAllAudio, synthesizeAllScenesTts, voice]);
+
+  const sceneOffsets = useMemo(() => {
+    const list: Array<{ sceneNumber: number; startSec: number; endSec: number; pct: number }> = [];
+    let cursor = 0;
+    const total = Math.max(0.1, effectiveDurationSec);
+    for (const s of shortData.scenes) {
+      const dur = s.durationSec / narrationSpeed;
+      list.push({
+        sceneNumber: s.sceneNumber,
+        startSec: cursor,
+        endSec: cursor + dur,
+        pct: Math.min(100, (cursor / total) * 100),
+      });
+      cursor += dur;
+    }
+    return list;
+  }, [effectiveDurationSec, narrationSpeed, shortData.scenes]);
+
+  const handleSeek = useCallback(
+    (targetSec: number) => {
+      const clamped = Math.max(0, Math.min(effectiveDurationSec, targetSec));
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(clamped);
+    },
+    [effectiveDurationSec, stopAllAudio]
+  );
+
+  const handleJumpToScene = useCallback(
+    (direction: 'prev' | 'next' | number) => {
+      if (sceneOffsets.length === 0) return;
+      if (typeof direction === 'number') {
+        const target = sceneOffsets.find((s) => s.sceneNumber === direction);
+        if (target) handleSeek(target.startSec + 0.01);
+        return;
+      }
+
+      // Find current active scene index
+      let idx = sceneOffsets.findIndex(
+        (s) => currentTime >= s.startSec && currentTime < s.endSec
+      );
+      if (idx === -1) idx = sceneOffsets.length - 1;
+      const nextIdx =
+        direction === 'next'
+          ? Math.min(sceneOffsets.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      handleSeek(sceneOffsets[nextIdx].startSec + 0.01);
+    },
+    [currentTime, handleSeek, sceneOffsets]
+  );
+
+  const handlePlaySingleScene = useCallback(
+    async (scene: ShortScene) => {
+      if (isExporting) return;
+      stopAllAudio();
+      setIsPlaying(false);
+      setPreviewingSceneNumber(scene.sceneNumber);
+
+      // Jump preview canvas directly to this scene so user sees + hears it together
+      const offset = sceneOffsets.find((o) => o.sceneNumber === scene.sceneNumber);
+      if (offset) setCurrentTime(offset.startSec + 0.01);
+
+      try {
+        const idx = shortData.scenes.findIndex((s) => s.sceneNumber === scene.sceneNumber);
+        let rawBuf = idx >= 0 ? sceneTtsBuffersRef.current[idx] : null;
+        if (!rawBuf || rawBuf.byteLength === 0) {
+          rawBuf = await fetchTtsBuffer(scene.text, voice);
+          if (rawBuf && idx >= 0) {
+            sceneTtsBuffersRef.current[idx] = rawBuf;
+          }
+        }
+
+        if (rawBuf && rawBuf.byteLength > 0) {
+          const ctx = new AudioContext();
+          if (ctx.state === 'suspended') {
+            await ctx.resume().catch(() => {});
+          }
+          const decoded = await ctx.decodeAudioData(rawBuf.slice(0));
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.playbackRate.setValueAtTime(narrationSpeed, ctx.currentTime);
+          src.connect(ctx.destination);
+          src.onended = () => {
+            setPreviewingSceneNumber((cur) => (cur === scene.sceneNumber ? null : cur));
+            void ctx.close().catch(() => {});
+          };
+          src.start(0);
+          return;
+        }
+      } catch {
+        // Fall back to browser speechSynthesis cleanly
+      }
+
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(scene.text);
+        utter.lang = 'en-US';
+        utter.rate = Math.min(1.4, Math.max(0.8, narrationSpeed));
+        utter.onend = () =>
+          setPreviewingSceneNumber((cur) => (cur === scene.sceneNumber ? null : cur));
+        utter.onerror = () =>
+          setPreviewingSceneNumber((cur) => (cur === scene.sceneNumber ? null : cur));
+        window.speechSynthesis.speak(utter);
+      } else {
+        setPreviewingSceneNumber(null);
+      }
+    },
+    [
+      fetchTtsBuffer,
+      isExporting,
+      narrationSpeed,
+      sceneOffsets,
+      shortData.scenes,
+      stopAllAudio,
+      voice,
+    ]
+  );
+
+  // Convenient keyboard shortcuts: Space (Play/Pause), Left/Right arrows (Jump scenes)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+      }
+      if (isExporting) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        handleJumpToScene('next');
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        handleJumpToScene('prev');
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleJumpToScene, handleTogglePlay, isExporting]);
 
   const getSlug = useCallback(() => {
     return (
@@ -2404,6 +2562,24 @@ export function OneClickShortStudio() {
                   <div className="flex items-center gap-1 border-t border-white/10 bg-slate-950/70 p-1.5">
                     <button
                       type="button"
+                      disabled={isExporting}
+                      onClick={() => void handlePlaySingleScene(scene)}
+                      title="השמע סצנה זו"
+                      aria-label={`השמע סצנה ${scene.sceneNumber}`}
+                      className={`inline-flex items-center justify-center rounded-md border px-2 py-1 text-[10px] transition-colors cursor-pointer disabled:opacity-50 ${
+                        previewingSceneNumber === scene.sceneNumber
+                          ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-200'
+                          : 'border-white/15 bg-white/5 text-cyan-200 hover:border-cyan-400/40 hover:bg-cyan-500/15'
+                      }`}
+                    >
+                      {previewingSceneNumber === scene.sceneNumber ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Volume2 className="h-3 w-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       disabled={isBusy || isExporting}
                       onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
                       title="החלף תמונה"
@@ -2750,19 +2926,40 @@ export function OneClickShortStudio() {
                                   {sceneBgUrls[scene.sceneNumber] ? 'תמונה מוכנה' : 'רקע אוטומטי'}
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                disabled={Boolean(regeneratingScenes[scene.sceneNumber]) || isExporting}
-                                onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
-                                className="inline-flex items-center gap-1 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
-                              >
-                                {regeneratingScenes[scene.sceneNumber] ? (
-                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                                ) : (
-                                  <RotateCcw className="h-2.5 w-2.5" />
-                                )}
-                                <span>החלף תמונה</span>
-                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isExporting}
+                                  onClick={() => void handlePlaySingleScene(scene)}
+                                  title="השמע סצנה זו"
+                                  aria-label={`השמע סצנה ${scene.sceneNumber}`}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50 cursor-pointer transition-colors ${
+                                    previewingSceneNumber === scene.sceneNumber
+                                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                      : 'border-cyan-400/35 bg-cyan-500/12 text-cyan-200 hover:bg-cyan-500/22'
+                                  }`}
+                                >
+                                  {previewingSceneNumber === scene.sceneNumber ? (
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  ) : (
+                                    <Volume2 className="h-2.5 w-2.5" />
+                                  )}
+                                  <span>השמע סצנה</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(regeneratingScenes[scene.sceneNumber]) || isExporting}
+                                  onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
+                                  className="inline-flex items-center gap-1 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {regeneratingScenes[scene.sceneNumber] ? (
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  ) : (
+                                    <RotateCcw className="h-2.5 w-2.5" />
+                                  )}
+                                  <span>החלף תמונה</span>
+                                </button>
+                              </div>
                             </div>
                           </div>
                         )}
@@ -3269,6 +3466,54 @@ export function OneClickShortStudio() {
             {showSafeZone && (
               <ShortsSafeZoneOverlay title={shortData.youtubeTitle} />
             )}
+          </div>
+
+          {/* Interactive Timeline Scrubber with 5 Scene Markers */}
+          <div className="mt-3 w-full max-w-[300px] rounded-xl border border-white/10 bg-slate-950/85 px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-mono text-zinc-300">
+              <span>
+                {formatTimeMMSS(currentTime)} <span className="text-zinc-500">מתוך</span>{' '}
+                {formatTimeMMSS(effectiveDurationSec)}
+              </span>
+              <span className="text-zinc-500">Space · ←/→</span>
+            </div>
+
+            <div className="relative flex items-center" dir="ltr">
+              <input
+                type="range"
+                id="timeline-scrubber"
+                min={0}
+                max={Math.max(0.1, effectiveDurationSec)}
+                step={0.05}
+                value={Math.min(currentTime, Math.max(0.1, effectiveDurationSec))}
+                disabled={isExporting}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                aria-label="ציר זמן תצוגה מקדימה"
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/15 accent-cyan-400 disabled:opacity-50"
+              />
+            </div>
+
+            <div className="grid grid-cols-5 gap-1" dir="ltr">
+              {sceneOffsets.map((so) => {
+                const isActive = currentTime >= so.startSec && currentTime < so.endSec;
+                return (
+                  <button
+                    key={so.sceneNumber}
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleJumpToScene(so.sceneNumber)}
+                    title={`Jump to Scene ${so.sceneNumber} (${formatTimeMMSS(so.startSec)})`}
+                    className={`rounded-md border px-1 py-0.5 font-mono text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                      isActive
+                        ? 'border-cyan-400/70 bg-cyan-500/25 text-cyan-100'
+                        : 'border-white/10 bg-white/5 text-zinc-400 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    S{so.sceneNumber}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Preview Playback + Safe Zone Toggle */}
