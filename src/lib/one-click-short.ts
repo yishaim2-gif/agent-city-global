@@ -372,12 +372,82 @@ export function buildSmartFallbackShort(
     },
   ];
 
+  const isSpotlight = preset?.id === 'psy-spotlight';
+  const categoryPrompts: Record<ViralCategory, [string, string, string, string, string]> = {
+    'Psychology Facts': isSpotlight
+      ? [
+          'young person walking through crowded city street neon evening color photo',
+          'close up human eye reflection warm golden light modern portrait photo',
+          'busy coffee shop people focused on smartphones color photography',
+          'confident smiling person standing on rooftop sunset modern city photo',
+          'dramatic human brain glowing colorful neural light modern photography',
+        ]
+      : [
+          'close up human eye colorful bokeh light modern portrait photography',
+          'dramatic human brain colorful neural network light photography',
+          'thoughtful person by window rain evening city color photo',
+          'modern psychology therapy calm room warm sunlight photography',
+          'colorful abstract light prism reflection dark studio photography',
+        ],
+    'Mind-Blowing Science': [
+      'water splash frozen motion colorful studio lighting photography',
+      'bright electric lightning bolt purple night sky color photo',
+      'glowing crystal mineral macro colorful light photography',
+      'modern science laboratory colorful glass beakers neon light',
+      'aurora borealis vivid green purple night sky photography',
+    ],
+    'Space Mysteries': [
+      'deep space black hole accretion disk orange glow photography',
+      'vivid colorful spiral galaxy nebula stars space photography',
+      'astronaut floating above blue planet earth sunlit space photo',
+      'huge observatory telescope under starry milky way night sky',
+      'glowing planet horizon sunrise over curved earth atmosphere',
+    ],
+    'History Secrets': [
+      'great pyramid of giza golden sunset desert color photography',
+      'ancient roman colosseum dramatic dusk warm lights photography',
+      'historic marble temple columns sunlight blue sky photography',
+      'ancient golden artifact museum display dramatic spotlight photo',
+      'dramatic canyon ruins sunrise aerial color photography',
+    ],
+    'AI and Tech': [
+      'modern server room glowing blue cyan neon corridor photography',
+      'futuristic microchip processor macro golden circuit light photo',
+      'sleek humanoid robot close up dramatic blue studio lighting',
+      'developer coding glowing dark monitor neon desk setup photo',
+      'fiber optic cables vivid glowing blue magenta light macro photo',
+    ],
+    'Stoic Life Rules': [
+      'classical white marble statue dramatic golden side light photo',
+      'lone hiker standing on misty mountain peak sunrise color photo',
+      'ancient stone pantheon dome sunlight beam color photography',
+      'calm ocean waves cliffs golden hour serene landscape photo',
+      'quiet library warm amber lamps leather books modern photo',
+    ],
+    'Hidden Human Body Facts': [
+      'macro human iris eye vivid blue amber detail color photo',
+      'athletic runner silhouette sunrise stadium warm color photo',
+      'glowing red blood cells medical macro vibrant color photo',
+      'dna double helix glowing blue studio science photography',
+      'close up human hand holding glowing prism light color photo',
+    ],
+    'Billionaire Habits': [
+      'manhattan skyline skyscrapers glowing blue hour night photo',
+      'luxury modern minimalist office overlooking city sunrise photo',
+      'classic mechanical wristwatch macro warm golden light photo',
+      'open notebook coffee cup morning sunlight clean desk photo',
+      'private jet runway dramatic sunset golden sky photography',
+    ],
+  };
+
+  const visualPrompts = categoryPrompts[category] ?? categoryPrompts['Mind-Blowing Science'];
+
   const scenes: ShortScene[] = [
     {
       sceneNumber: 1,
       label: '⚡ HOOK (2.5s)',
       text: hooks[0].text,
-      visualPrompt: `dramatic macro opening shot illustrating ${cleanTopic}, intense volumetric light rays, deep contrast atmosphere, hyper-realistic photography, no text`,
+      visualPrompt: visualPrompts[0],
       durationSec: 2.8,
       accentHex: c1,
       bgStart: '#020617',
@@ -388,7 +458,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 2,
       label: '🔍 FACT 1 · INTERRUPT',
       text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
-      visualPrompt: `cinematic close-up of ${cleanTopic} in moody ${category} environment, glowing depth of field, ultra detailed particles, no text`,
+      visualPrompt: visualPrompts[1],
       durationSec: 5.8,
       accentHex: c2,
       bgStart: '#090d16',
@@ -399,7 +469,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 3,
       label: '🔄 FACT 2 · PATTERN SHIFT',
       text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
-      visualPrompt: `dramatic laboratory perspective of ${cleanTopic}, crisp rim lighting, prism reflections, realistic documentary photography, no text`,
+      visualPrompt: visualPrompts[2],
       durationSec: 6.2,
       accentHex: c3,
       bgStart: '#18181b',
@@ -410,7 +480,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 4,
       label: '🤯 FACT 3 · THE TWIST',
       text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
-      visualPrompt: `epic wide cinematic reveal of ${cleanTopic} suspended in atmospheric light, breathtaking scale, sharp focus, photorealistic, no text`,
+      visualPrompt: visualPrompts[3],
       durationSec: 6.5,
       accentHex: c1,
       bgStart: '#020617',
@@ -421,7 +491,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 5,
       label: '🔁 LOOP & CTA',
       text: `Comment what surprised you most, hit follow, and replay to see why—`,
-      visualPrompt: `mesmerizing symmetrical abstract finale echoing ${cleanTopic}, glowing energy halo, dark slate backdrop, minimal cinematic art, no text`,
+      visualPrompt: visualPrompts[4],
       durationSec: 4.4,
       accentHex: '#34d399',
       bgStart: '#020617',

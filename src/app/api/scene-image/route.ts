@@ -50,6 +50,9 @@ const BANNED_IMAGE_TERMS = [
   'b&w', 'sepia', 'engraving', 'etching', 'woodcut', 'lithograph',
   'manuscript', 'document', 'newspaper', 'signature', 'screenshot',
   'book_cover', 'frontispiece', 'herbarium', 'text_page', 'scan_of',
+  'archive', 'vintage', 'painting', 'drawing', 'sketch', 'plate_', 'figure_',
+  'fig.', 'old_photo', 'historic_photo', 'retro_photo', '1890', '1900',
+  '1910', '1920', '1930', '1940', '1950', 'newspaper_clipping',
 ];
 
 const CATEGORY_CLEAN_KEYWORDS: Record<string, string[]> = {
@@ -62,14 +65,6 @@ const CATEGORY_CLEAN_KEYWORDS: Record<string, string[]> = {
   'Hidden Human Body Facts': ['Human eye', 'Human heart', 'Skeleton', 'DNA', 'Red blood cell'],
   'Billionaire Habits': ['New York City', 'Manhattan', 'Skyscraper', 'Financial District', 'Clock'],
 };
-
-const SPACE_SCIENCE_TERMS = [
-  'space', 'black hole', 'planet', 'galaxy', 'nebula', 'star', 'astronaut',
-  'cosmos', 'universe', 'moon', 'mars', 'sun', 'orbit', 'nasa', 'earth',
-  'telescope', 'rocket', 'comet', 'supernova', 'solar', 'physics', 'quantum',
-  'atom', 'particle', 'laser', 'gravity', 'relativity', 'plasma', 'magnetic',
-  'radiation', 'energy', 'fusion', 'aurora', 'lightning', 'atmosphere',
-];
 
 interface CachedImage {
   buffer: Buffer;
@@ -154,10 +149,10 @@ function scorePortraitFit(width: number, height: number): number {
   return orientationScore + portraitBonus + resScore;
 }
 
-function isSpaceOrScienceQuery(prompt: string, category: string): boolean {
-  if (category === 'Space Mysteries' || category === 'Mind-Blowing Science') return true;
-  const combined = `${prompt} ${category}`.toLowerCase();
-  return SPACE_SCIENCE_TERMS.some((t) => combined.includes(t));
+function isSpaceOrScienceQuery(_prompt: string, category: string): boolean {
+  // Strictly restrict NASA photography to Space Mysteries only so Psychology, History,
+  // Stoic, Body, Finance, etc. never receive unrelated space photos.
+  return category === 'Space Mysteries';
 }
 
 async function fetchImageBytes(

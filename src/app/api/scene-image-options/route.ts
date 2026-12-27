@@ -37,6 +37,8 @@ const BANNED_IMAGE_TERMS = [
   'b&w', 'sepia', 'engraving', 'etching', 'woodcut', 'lithograph',
   'manuscript', 'document', 'newspaper', 'signature', 'screenshot',
   'book_cover', 'frontispiece', 'herbarium', 'text_page', 'scan_of',
+  'archive', 'vintage', 'painting', 'drawing', 'sketch', 'plate_', 'figure_',
+  'fig.', 'old_photo', 'historic_photo', '1900', '1910', '1920', '1930', '1940', '1950',
 ];
 
 const CATEGORY_FALLBACK_TITLES: Record<string, string[]> = {
@@ -226,9 +228,11 @@ export async function GET(req: NextRequest) {
     label: `AI (${style})`,
   });
 
-  // 2. Gather 3 real photography candidates in parallel from NASA + Wikipedia
+  // 2. Gather 3 real photography candidates in parallel (NASA strictly for Space Mysteries only)
   const [nasaList, wikiList] = await Promise.all([
-    gatherNasaCandidates(keywords, category, 2),
+    category === 'Space Mysteries'
+      ? gatherNasaCandidates(keywords, category, 2)
+      : Promise.resolve([]),
     gatherWikipediaCandidates(keywords, category, 4),
   ]);
 

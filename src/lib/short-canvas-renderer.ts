@@ -499,8 +499,32 @@ function drawCaptions(
   timeSec: number,
   style: CaptionStyleId
 ) {
-  const sceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
-  if (sceneWords.length === 0) return;
+  const allSceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
+  if (allSceneWords.length === 0) return;
+
+  // Enforce strict LTR so English trailing punctuation (., ?, !, ...) never flips left
+  ctx.direction = 'ltr';
+
+  // Group into crisp 3-4 word chunks (1-2 large centered lines like top Shorts channels)
+  const CHUNK_SIZE = 4;
+  const chunks: Array<typeof allSceneWords> = [];
+  for (let i = 0; i < allSceneWords.length; i += CHUNK_SIZE) {
+    chunks.push(allSceneWords.slice(i, i + CHUNK_SIZE));
+  }
+  let activeChunkIdx = chunks.findIndex((chunk) => {
+    const first = chunk[0];
+    const last = chunk[chunk.length - 1];
+    return timeSec >= first.startSec && timeSec <= last.endSec;
+  });
+  if (activeChunkIdx === -1) {
+    // Between chunks or past final word: show closest preceding chunk
+    let latestPast = 0;
+    for (let i = 0; i < chunks.length; i += 1) {
+      if (timeSec >= chunks[i][0].startSec) latestPast = i;
+    }
+    activeChunkIdx = latestPast;
+  }
+  const sceneWords = chunks[activeChunkIdx] ?? allSceneWords.slice(0, CHUNK_SIZE);
 
   // Safe zone for YouTube Shorts: avoid right-side action buttons & bottom 420px metadata
   const safeLeft = 84;
@@ -509,7 +533,7 @@ function drawCaptions(
   const centerX = safeLeft + maxWidth / 2;
 
   const fontSize =
-    style === 'hormozi' ? 74 : style === 'capcut' ? 70 : style === 'neon' ? 68 : 62;
+    style === 'hormozi' ? 80 : style === 'capcut' ? 76 : style === 'neon' ? 74 : 68;
   const fontWeight = style === 'minimal' ? 700 : 900;
   ctx.font = `${fontWeight} ${fontSize}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
@@ -794,8 +818,8 @@ function drawAudioWaveform(
   const gap = 8;
   const totalW = barCount * barWidth + (barCount - 1) * gap;
   const startX = (CANVAS_W - totalW) / 2;
-  const centerY = CANVAS_H * 0.775; // Safe band between captions and bottom Shorts metadata
-  const maxBarH = 74;
+  const centerY = CANVAS_H * 0.80; // Fixed safe lower band well below captions
+  const maxBarH = 58;
 
   ctx.save();
   ctx.shadowColor = accentHex;
@@ -943,6 +967,7 @@ function drawChannelWatermark(ctx: CanvasRenderingContext2D, watermark?: string)
   if (!label) return;
 
   ctx.save();
+  ctx.direction = 'ltr';
   ctx.font = '700 24px Inter, system-ui, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -970,6 +995,7 @@ export function drawShortFrame(
   captionStyle: CaptionStyleId,
   media?: RenderMediaOptions
 ) {
+  ctx.direction = 'ltr';
   const { scene, sceneTime } = getSceneTiming(short.scenes, timeSec);
   const progress = Math.min(1, Math.max(0, timeSec / short.totalDurationSec));
   const sceneIdx = short.scenes.findIndex((s) => s.sceneNumber === scene.sceneNumber);
@@ -1043,8 +1069,10 @@ export function drawShortFrame(
   // 1c. Unified cinematic Color Grade + readability scrim
   drawUnifiedColorGrade(ctx);
 
-  // 2. Central animated vector icon for the scene
-  drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec, scene.iconType);
+  // 2. Central animated vector icon ONLY when no real background photo is present
+  if (!customImg) {
+    drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec, scene.iconType);
+  }
   ctx.restore();
 
   // 3. Cinematic radial vignette
@@ -1241,6 +1269,7 @@ function drawAnimatedHookCard(
   const centerY = CANVAS_H * 0.27;
 
   ctx.save();
+  ctx.direction = 'ltr';
   ctx.globalAlpha = alpha;
   ctx.translate(centerX, centerY);
   ctx.scale(enterScale, enterScale);
@@ -1321,6 +1350,7 @@ export function drawThumbnailFrame(
   media?: RenderMediaOptions,
   variant: ThumbnailVariant = 'A'
 ) {
+  ctx.direction = 'ltr';
   const hookScene = short.scenes[0];
   const customImg =
     media?.sceneBgImages?.[1] ?? media?.globalBgImage ?? null;
@@ -1331,7 +1361,9 @@ export function drawThumbnailFrame(
     drawCategoryBackground(ctx, short.category, hookScene, 1.4, state);
   }
 
-  drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4, hookScene.iconType);
+  if (!customImg) {
+    drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4, hookScene.iconType);
+  }
   drawCinematicVignette(ctx);
 
   const headline = short.titleEnglish.toUpperCase();
