@@ -624,12 +624,37 @@ function expandGluedCaptionTokens<T extends { word: string; startSec: number; en
   return expanded;
 }
 
+function resolveCaptionAnchorY(
+  style: CaptionStyleId,
+  yPos: CaptionYPosId = 'lower_mid',
+  blockHeight = 140,
+  showWaveform = true
+): number {
+  const baseRatio =
+    yPos === 'center'
+      ? 0.5
+      : yPos === 'low_safe'
+        ? 0.71
+        : style === 'capcut'
+          ? 0.65
+          : 0.62;
+  const desiredY = CANVAS_H * baseRatio;
+  // Prevent overlapping the waveform (centered at 0.80 * CANVAS_H) or Shorts bottom UI
+  const maxBottomY = showWaveform ? CANVAS_H * 0.755 - 16 : CANVAS_H * 0.785;
+  const maxAnchorY = maxBottomY - blockHeight / 2;
+  const minAnchorY = CANVAS_H * 0.34 + blockHeight / 2;
+  return Math.max(minAnchorY, Math.min(maxAnchorY, desiredY));
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
   scene: ShortScene,
   timeSec: number,
-  style: CaptionStyleId
+  style: CaptionStyleId,
+  captionSize: CaptionSizeId = 'standard',
+  captionYPos: CaptionYPosId = 'lower_mid',
+  showWaveform = true
 ) {
   const rawSceneWords = expandGluedCaptionTokens(
     short.words.filter((w) => w.sceneNumber === scene.sceneNumber)
@@ -675,8 +700,11 @@ function drawCaptions(
   const maxWidth = CANVAS_W - safeLeft - safeRight;
   const centerX = safeLeft + maxWidth / 2;
 
-  const fontSize =
+  const baseFontSize =
     style === 'hormozi' ? 80 : style === 'capcut' ? 76 : style === 'neon' ? 74 : 68;
+  const sizeScale =
+    captionSize === 'compact' ? 0.86 : captionSize === 'bold_xl' ? 1.14 : 1.0;
+  const fontSize = Math.round(baseFontSize * sizeScale);
   const fontWeight = style === 'minimal' ? 700 : 900;
   const captionFontFamily =
     style === 'hormozi' || style === 'capcut'
@@ -720,7 +748,7 @@ function drawCaptions(
 
   const lineHeight = fontSize * 1.38;
   const blockHeight = lines.length * lineHeight;
-  const anchorY = style === 'capcut' ? CANVAS_H * 0.65 : CANVAS_H * 0.62;
+  const anchorY = resolveCaptionAnchorY(style, captionYPos, blockHeight, showWaveform);
   const startY = anchorY - blockHeight / 2 + lineHeight / 2;
 
   // Dynamic soft gradient scrim behind caption block for razor-sharp contrast over bright images
@@ -967,6 +995,29 @@ export const COLOR_GRADE_OPTIONS: Array<{
   { id: 'vibrant', label: 'Vibrant Viral', desc: 'חי ובוהק ל-Shorts' },
 ];
 
+export type CaptionSizeId = 'compact' | 'standard' | 'bold_xl';
+export type CaptionYPosId = 'center' | 'lower_mid' | 'low_safe';
+
+export const CAPTION_SIZE_OPTIONS: Array<{
+  id: CaptionSizeId;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'compact', label: 'Compact', desc: 'קומפקטי (86%)' },
+  { id: 'standard', label: 'Standard', desc: 'סטנדרטי (100%)' },
+  { id: 'bold_xl', label: 'Bold XL', desc: 'ענק ובולט (114%)' },
+];
+
+export const CAPTION_Y_POS_OPTIONS: Array<{
+  id: CaptionYPosId;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'center', label: 'Center', desc: 'מרכז המסך' },
+  { id: 'lower_mid', label: 'Lower-Mid', desc: 'אמצע-תחתון' },
+  { id: 'low_safe', label: 'Low-Safe', desc: 'נמוך ובטוח' },
+];
+
 export interface RenderMediaOptions {
   globalBgImage?: HTMLImageElement | null;
   sceneBgImages?: Record<number, HTMLImageElement | null>;
@@ -976,6 +1027,8 @@ export interface RenderMediaOptions {
   showLoopCta?: boolean;
   seriesPart?: 'Part 1' | 'Part 2' | 'Part 3' | '';
   colorGrade?: ColorGradeId;
+  captionSize?: CaptionSizeId;
+  captionYPos?: CaptionYPosId;
 }
 
 /**
@@ -1392,10 +1445,27 @@ export function drawShortFrame(
   }
 
   // 6.8 Subtle audio-reactive radial gradient glow behind captions (zero CPU blur)
-  drawCaptionAudioGlow(ctx, scene.accentHex, media?.waveformLevels, timeSec, captionStyle);
+  drawCaptionAudioGlow(
+    ctx,
+    scene.accentHex,
+    media?.waveformLevels,
+    timeSec,
+    captionStyle,
+    media?.captionYPos,
+    media?.showWaveform !== false
+  );
 
   // 7. Viral styled captions in YouTube Shorts safe zone
-  drawCaptions(ctx, short, scene, timeSec, captionStyle);
+  drawCaptions(
+    ctx,
+    short,
+    scene,
+    timeSec,
+    captionStyle,
+    media?.captionSize,
+    media?.captionYPos,
+    media?.showWaveform !== false
+  );
 
   // 7.5 Optional real-time Audio Waveform visualizer (safe band below captions)
   if (media?.showWaveform) {
@@ -1494,7 +1564,9 @@ function drawCaptionAudioGlow(
   accentHex: string,
   levels: number[] | null | undefined,
   timeSec: number,
-  captionStyle: CaptionStyleId
+  captionStyle: CaptionStyleId,
+  captionYPos: CaptionYPosId = 'lower_mid',
+  showWaveform = true
 ) {
   let energy = 0.22 + 0.12 * (0.5 + 0.5 * Math.sin(timeSec * 3.1));
   if (levels && levels.length > 0) {
@@ -1506,7 +1578,7 @@ function drawCaptionAudioGlow(
     energy = Math.max(0.18, Math.min(1, sum / sampleCount));
   }
 
-  const anchorY = captionStyle === 'capcut' ? CANVAS_H * 0.65 : CANVAS_H * 0.62;
+  const anchorY = resolveCaptionAnchorY(captionStyle, captionYPos, 150, showWaveform);
   const radiusX = 460 + energy * 110;
   const radiusY = 200 + energy * 55;
   const alpha = 0.14 + energy * 0.18;

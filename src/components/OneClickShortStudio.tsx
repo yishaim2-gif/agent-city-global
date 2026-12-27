@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -74,12 +75,16 @@ import {
 import {
   CANVAS_H,
   CANVAS_W,
+  CAPTION_SIZE_OPTIONS,
   CAPTION_STYLES,
+  CAPTION_Y_POS_OPTIONS,
   COLOR_GRADE_OPTIONS,
   createSceneVisualState,
   drawShortFrame,
   drawThumbnailFrame,
+  type CaptionSizeId,
   type CaptionStyleId,
+  type CaptionYPosId,
   type ColorGradeId,
   type RenderMediaOptions,
   type SceneVisualState,
@@ -328,6 +333,8 @@ export function OneClickShortStudio() {
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [sfxVolume, setSfxVolume] = useState<number>(0.75);
   const [colorGrade, setColorGrade] = useState<ColorGradeId>('teal_orange');
+  const [captionSize, setCaptionSize] = useState<CaptionSizeId>('standard');
+  const [captionYPos, setCaptionYPos] = useState<CaptionYPosId>('lower_mid');
   const [showWaveform, setShowWaveform] = useState<boolean>(true);
   const [showLoopCta, setShowLoopCta] = useState<boolean>(true);
   const [seriesPart, setSeriesPart] = useState<'' | 'Part 1' | 'Part 2' | 'Part 3'>('');
@@ -479,6 +486,8 @@ export function OneClickShortStudio() {
           musicVolume?: number;
           voiceVolume?: number;
           sfxEnabled?: boolean;
+          captionSize?: CaptionSizeId;
+          captionYPos?: CaptionYPosId;
           activeChannelPresetId?: string | null;
         };
         if (d.shortData && Array.isArray(d.shortData.scenes) && d.shortData.scenes.length > 0) {
@@ -488,6 +497,8 @@ export function OneClickShortStudio() {
           if (d.selectedCategory) setSelectedCategory(d.selectedCategory);
           if (d.voice) setVoice(normalizeVoicePersona(d.voice));
           if (d.captionStyle) setCaptionStyle(d.captionStyle);
+          if (d.captionSize) setCaptionSize(d.captionSize);
+          if (d.captionYPos) setCaptionYPos(d.captionYPos);
           if (d.visualStyle) setVisualStyle(d.visualStyle);
           if (d.musicMood) setMusicMood(d.musicMood);
           if (typeof d.narrationSpeed === 'number') setNarrationSpeed(d.narrationSpeed);
@@ -521,6 +532,8 @@ export function OneClickShortStudio() {
             originalShortData,
             voice,
             captionStyle,
+            captionSize,
+            captionYPos,
             visualStyle,
             musicMood,
             narrationSpeed,
@@ -538,7 +551,9 @@ export function OneClickShortStudio() {
     return () => window.clearTimeout(timer);
   }, [
     activeChannelPresetId,
+    captionSize,
     captionStyle,
+    captionYPos,
     musicMood,
     musicVolume,
     narrationSpeed,
@@ -646,6 +661,8 @@ export function OneClickShortStudio() {
       showLoopCta,
       seriesPart,
       colorGrade,
+      captionSize,
+      captionYPos,
     }),
     [
       globalBgImage,
@@ -655,6 +672,8 @@ export function OneClickShortStudio() {
       showLoopCta,
       seriesPart,
       colorGrade,
+      captionSize,
+      captionYPos,
     ]
   );
 
@@ -3899,6 +3918,67 @@ export function OneClickShortStudio() {
                 })}
               </div>
 
+              {/* Caption Size & Vertical Y-Position Controls (Auto-Saved + Waveform/Safe-Zone Clamped) */}
+              <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-bold text-cyan-200">
+                    גודל כתוביות (Caption Size)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CAPTION_SIZE_OPTIONS.map((opt) => {
+                      const active = captionSize === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => setCaptionSize(opt.id)}
+                          className={`rounded-lg border px-2 py-2 text-center transition-all cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'border-cyan-400/75 bg-cyan-500/20 text-cyan-100'
+                              : 'border-white/10 bg-black/30 text-zinc-300 hover:border-white/25'
+                          }`}
+                        >
+                          <div dir="ltr" className="text-[11px] font-bold">
+                            {opt.label}
+                          </div>
+                          <div className="text-[9px] text-zinc-400">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-bold text-amber-200">
+                    מיקום אנכי (ללא חפיפה עם גלי קול)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CAPTION_Y_POS_OPTIONS.map((opt) => {
+                      const active = captionYPos === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => setCaptionYPos(opt.id)}
+                          className={`rounded-lg border px-2 py-2 text-center transition-all cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                              : 'border-white/10 bg-black/30 text-zinc-300 hover:border-white/25'
+                          }`}
+                        >
+                          <div dir="ltr" className="text-[11px] font-bold">
+                            {opt.label}
+                          </div>
+                          <div className="text-[9px] text-zinc-400">{opt.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               {/* Custom Global Background Image (Drag & Drop or Click) */}
               <div className="space-y-2 border-t border-white/10 pt-4">
                 <div className="flex items-center justify-between gap-2">
@@ -4294,6 +4374,30 @@ export function OneClickShortStudio() {
 
           {/* Direct Export Actions Card */}
           <div className="mt-3.5 w-full max-w-[320px] rounded-xl border border-emerald-400/25 bg-emerald-500/8 p-3 space-y-2.5">
+            {(() => {
+              const durSec = Math.round(effectiveDurationSec);
+              const isTooLong = durSec > 55;
+              const isTooShort = durSec < 15;
+              const badgeCls = isTooLong
+                ? 'border-rose-400/45 bg-rose-500/15 text-rose-100'
+                : isTooShort
+                  ? 'border-amber-400/45 bg-amber-500/15 text-amber-100'
+                  : 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100';
+              const badgeMsg = isTooLong
+                ? `${durSec} שנ׳ — ארוך מ-55 שנ׳, מומלץ לקצר`
+                : isTooShort
+                  ? `${durSec} שנ׳ — קצר מ-15 שנ׳, מומלץ להאריך`
+                  : `${durSec} שנ׳ — מושלם ל-Shorts`;
+              return (
+                <div
+                  id="expected-duration-badge"
+                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${badgeCls}`}
+                >
+                  <Clock className="h-3.5 w-3.5 shrink-0" />
+                  <span>{badgeMsg}</span>
+                </div>
+              );
+            })()}
             <button
               type="button"
               id="export-video-btn"
