@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
@@ -16,6 +19,7 @@ import {
   History,
   ImageDown,
   ImagePlus,
+  ListChecks,
   Loader2,
   Mic,
   Music,
@@ -165,6 +169,23 @@ interface SystemCheckItem {
   detail: string;
 }
 
+type DailyQueueStatus = 'draft' | 'exported' | 'uploaded';
+
+interface DailyQueueItem {
+  id: string;
+  createdAt: string;
+  status: DailyQueueStatus;
+  shortData: OneClickShortData;
+}
+
+const DAILY_QUEUE_STORAGE_KEY = 'agent_city_daily_queue_v1';
+
+const QUEUE_STATUS_LABELS: Record<DailyQueueStatus, string> = {
+  draft: 'טיוטה',
+  exported: 'יוצא וידאו',
+  uploaded: 'הועלה ליוטיוב',
+};
+
 const VIDEO_BITS_PER_SECOND = 8_000_000; // 8 Mbps crisp HD for YouTube Shorts
 const AUDIO_BITS_PER_SECOND = 192_000; // 192 kbps clean narration audio
 
@@ -252,6 +273,11 @@ export function OneClickShortStudio() {
   const [autoProduceLabel, setAutoProduceLabel] = useState<string | null>(null);
   const [isCheckingSystem, setIsCheckingSystem] = useState(false);
   const [systemChecks, setSystemChecks] = useState<SystemCheckItem[] | null>(null);
+  const [dailyQueue, setDailyQueue] = useState<DailyQueueItem[]>([]);
+  const [activeQueueId, setActiveQueueId] = useState<string | null>(null);
+  const [isPreparingQueue, setIsPreparingQueue] = useState(false);
+  const [showUploadGuide, setShowUploadGuide] = useState(false);
+  const [guideChecked, setGuideChecked] = useState<Record<number, boolean>>({});
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
@@ -310,6 +336,17 @@ export function OneClickShortStudio() {
 
   useEffect(() => {
     setRecentShorts(loadRecentShorts());
+    try {
+      const rawQueue = window.localStorage.getItem(DAILY_QUEUE_STORAGE_KEY);
+      if (rawQueue) {
+        const parsed = JSON.parse(rawQueue);
+        if (Array.isArray(parsed)) {
+          setDailyQueue(parsed as DailyQueueItem[]);
+        }
+      }
+    } catch {
+      // Ignore malformed local queue
+    }
     try {
       const savedWm = window.localStorage.getItem('agent_city_channel_watermark_v1');
       if (savedWm) setChannelWatermark(savedWm);
@@ -1368,6 +1405,21 @@ export function OneClickShortStudio() {
       setIsExporting(false);
       setAutoProduceStep(0);
       setAutoProduceLabel(null);
+      if (activeQueueId) {
+        setDailyQueue((prev) => {
+          const next = prev.map((q) =>
+            q.id === activeQueueId && q.status === 'draft'
+              ? { ...q, status: 'exported' as DailyQueueStatus }
+              : q
+          );
+          try {
+            window.localStorage.setItem(DAILY_QUEUE_STORAGE_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore quota issues
+          }
+          return next;
+        });
+      }
       setTimeout(() => {
         exportedPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 150);
@@ -1415,6 +1467,7 @@ export function OneClickShortStudio() {
 
     exportRafRef.current = requestAnimationFrame(renderExportFrame);
   }, [
+    activeQueueId,
     captionStyle,
     getSlug,
     isExporting,
@@ -1667,6 +1720,100 @@ export function OneClickShortStudio() {
     const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
     return `Did you already know this about "${cleanTopic}"? 👇 Comment YES or NO — and tag a friend who needs to see this!`;
   }, [shortData.topic]);
+
+  const persistDailyQueue = useCallback((next: DailyQueueItem[]) => {
+    setDailyQueue(next);
+    try {
+      window.localStorage.setItem(DAILY_QUEUE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const handlePrepareDailyQueue = useCallback(async () => {
+    if (isPreparingQueue || isGenerating || isExporting) return;
+    setIsPreparingQueue(true);
+
+    try {
+      const recentTopics = new Set(
+        recentShorts.map((entry) => entry.shortData.topic.trim().toLowerCase())
+      );
+
+      // Shuffle categories so we always get 3 distinct viral categories
+      const shuffledCats = [...VIRAL_CATEGORIES].sort(() => Math.random() - 0.5);
+      const pickedPresets: Array<(typeof ONE_CLICK_PRESETS)[number]> = [];
+
+      for (const cat of shuffledCats) {
+        if (pickedPresets.length >= 3) break;
+        const inCat = ONE_CLICK_PRESETS.filter((p) => p.category === cat);
+        const freshInCat = inCat.filter(
+          (p) => !recentTopics.has(p.topicEnglish.trim().toLowerCase())
+        );
+        const pool = freshInCat.length > 0 ? freshInCat : inCat;
+        if (pool.length > 0) {
+          pickedPresets.push(pool[Math.floor(Math.random() * pool.length)]);
+        }
+      }
+
+      const settings = loadStudioSettings();
+      const generatedList = await Promise.all(
+        pickedPresets.map((preset) =>
+          generateOneClickShort(preset.topicEnglish, preset.category, settings.geminiApiKey)
+        )
+      );
+
+      const nowIso = new Date().toISOString();
+      const queueItems: DailyQueueItem[] = generatedList.map((data, idx) => ({
+        id: `q-${Date.now()}-${idx}`,
+        createdAt: nowIso,
+        status: 'draft',
+        shortData: data,
+      }));
+
+      persistDailyQueue(queueItems);
+
+      if (queueItems.length > 0) {
+        const first = queueItems[0];
+        setActiveQueueId(first.id);
+        setSelectedCategory(first.shortData.category);
+        setTopicInput(first.shortData.topic);
+        setShortData(first.shortData);
+        setOriginalShortData(first.shortData);
+        setEditingSceneNumber(null);
+        ttsArrayBufferRef.current = null;
+        sceneTtsBuffersRef.current = [];
+        setExportStatus('הוכן תור יומי של 3 סרטונים חדשים מקטגוריות שונות!');
+      }
+    } finally {
+      setIsPreparingQueue(false);
+    }
+  }, [isExporting, isGenerating, isPreparingQueue, persistDailyQueue, recentShorts]);
+
+  const handleLoadQueueItem = useCallback(
+    (item: DailyQueueItem) => {
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setActiveQueueId(item.id);
+      setSelectedCategory(item.shortData.category);
+      setTopicInput(item.shortData.topic);
+      setShortData(item.shortData);
+      setOriginalShortData(item.shortData);
+      setEditingSceneNumber(null);
+      ttsArrayBufferRef.current = null;
+      sceneTtsBuffersRef.current = [];
+      setExportStatus(`נטען מהתור היומי: ${item.shortData.topic}`);
+    },
+    [stopAllAudio]
+  );
+
+  const handleUpdateQueueStatus = useCallback(
+    (id: string, status: DailyQueueStatus) => {
+      const next = dailyQueue.map((q) => (q.id === id ? { ...q, status } : q));
+      persistDailyQueue(next);
+    },
+    [dailyQueue, persistDailyQueue]
+  );
 
   const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
     { id: 'scenes', label: 'סצנות וציון', icon: <Sparkles className="h-3.5 w-3.5" /> },
@@ -3143,6 +3290,209 @@ export function OneClickShortStudio() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* Batch Shorts Queue — Daily 3 Viral Shorts (localStorage) */}
+      <div className="mt-6 border-t border-white/10 pt-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-amber-300" />
+            <h3 className="text-sm font-bold text-white">
+              תור יומי של 3 סרטונים מוכנים להעלאה (Batch Shorts Queue)
+            </h3>
+            {dailyQueue.length > 0 && (
+              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                {dailyQueue.filter((q) => q.status === 'uploaded').length}/{dailyQueue.length} הועלו
+                ליוטיוב
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            id="prepare-daily-queue-btn"
+            disabled={isPreparingQueue || isGenerating || isExporting}
+            onClick={() => void handlePrepareDailyQueue()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-gradient-to-l from-amber-400 to-orange-400 px-3.5 py-2 text-xs font-black text-slate-950 shadow-md shadow-amber-500/15 hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
+          >
+            {isPreparingQueue ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {isPreparingQueue ? 'מכין 3 סרטונים...' : 'הכן תור של 3 סרטונים להיום'}
+            </span>
+          </button>
+        </div>
+
+        {dailyQueue.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-amber-400/20 bg-slate-950/40 px-4 py-4 text-center text-xs text-zinc-400">
+            לחצו על &quot;הכן תור של 3 סרטונים להיום&quot; כדי להפיק מראש 3 רעיונות ויראליים
+            מקטגוריות שונות (ללא כפילויות מול ההיסטוריה) ולעקוב אחר סטטוס ההעלאה של כל סרטון.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {dailyQueue.map((item, idx) => {
+              const isSelected = activeQueueId === item.id;
+              const statusTone =
+                item.status === 'uploaded'
+                  ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-200'
+                  : item.status === 'exported'
+                    ? 'border-cyan-400/40 bg-cyan-500/12 text-cyan-200'
+                    : 'border-white/15 bg-white/5 text-zinc-300';
+
+              return (
+                <div
+                  key={item.id}
+                  className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-all ${
+                    isSelected
+                      ? 'border-amber-400/60 bg-amber-500/10 shadow-md shadow-amber-500/10'
+                      : 'border-white/10 bg-slate-950/65 hover:border-white/25'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-slate-900 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                        #{idx + 1} · {item.shortData.category}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusTone}`}
+                      >
+                        {QUEUE_STATUS_LABELS[item.status]}
+                      </span>
+                    </div>
+                    <p
+                      dir="ltr"
+                      className="line-clamp-2 text-left text-xs font-bold text-white"
+                    >
+                      {item.shortData.titleEnglish || item.shortData.topic}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['draft', 'exported', 'uploaded'] as DailyQueueStatus[]).map((st) => {
+                        const active = item.status === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => handleUpdateQueueStatus(item.id, st)}
+                            className={`rounded-md border px-1.5 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? st === 'uploaded'
+                                  ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                                  : st === 'exported'
+                                    ? 'border-cyan-400/60 bg-cyan-500/25 text-cyan-100'
+                                    : 'border-amber-400/50 bg-amber-500/20 text-amber-100'
+                                : 'border-white/10 bg-black/30 text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {QUEUE_STATUS_LABELS[st]}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isGenerating || isExporting}
+                      onClick={() => handleLoadQueueItem(item)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/8 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-white/15 disabled:opacity-50 cursor-pointer transition-colors"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>{isSelected ? 'נטען בסטודיו' : 'עבור לסרטון זה'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Quick Upload Guide for YouTube Shorts */}
+      <div className="mt-4 rounded-xl border border-rose-400/25 bg-rose-500/5 overflow-hidden">
+        <button
+          type="button"
+          id="toggle-upload-guide-btn"
+          onClick={() => setShowUploadGuide((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-right hover:bg-rose-500/10 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2 text-xs font-bold text-white">
+            <ListChecks className="h-4 w-4 text-rose-300" />
+            <span>מדריך מהיר להעלאה ל-YouTube Shorts (4 צעדים)</span>
+          </span>
+          {showUploadGuide ? (
+            <ChevronUp className="h-4 w-4 text-zinc-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-zinc-400" />
+          )}
+        </button>
+
+        {showUploadGuide && (
+          <div className="border-t border-white/10 bg-slate-950/65 p-3.5 space-y-2">
+            {[
+              {
+                num: 1,
+                title: 'בחירת כותרת A או B לניסוי CTR',
+                desc: 'העתיקו אחת מ-3 הכותרות בלשונית "הפצה ו-SEO" (קצרה, מסקרנת ובאנגלית טבעית).',
+              },
+              {
+                num: 2,
+                title: 'העלאת קובץ הכתוביות SRT',
+                desc: 'ב-YouTube Studio העלו את קובץ ה-.SRT שהורדתם כדי לשפר SEO וזמן צפייה.',
+              },
+              {
+                num: 3,
+                title: 'הדבקת ה-Pin Comment',
+                desc: 'מיד לאחר הפרסום הדביקו ונעצו את הודעת ה-Pin Comment כדי להניע תגובות ושיתופים.',
+              },
+              {
+                num: 4,
+                title: 'בחירת פריים Hook חד',
+                desc: 'בחרו את הפריים הפותח של ה-Hook (או העלו את ה-Thumbnail PNG) לתצוגה מקדימה חזקה.',
+              },
+            ].map((step) => {
+              const checked = Boolean(guideChecked[step.num]);
+              return (
+                <button
+                  key={step.num}
+                  type="button"
+                  onClick={() =>
+                    setGuideChecked((prev) => ({ ...prev, [step.num]: !prev[step.num] }))
+                  }
+                  className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-right transition-colors cursor-pointer ${
+                    checked
+                      ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-100'
+                      : 'border-white/10 bg-black/30 text-zinc-200 hover:border-white/25'
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-black ${
+                      checked
+                        ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                        : 'border-white/25 bg-slate-900 text-zinc-300'
+                    }`}
+                  >
+                    {checked ? <Check className="h-3 w-3" /> : step.num}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <span
+                      className={`block text-xs font-bold ${
+                        checked ? 'line-through opacity-80' : ''
+                      }`}
+                    >
+                      {step.title}
+                    </span>
+                    <span className="block text-[11px] text-zinc-400">{step.desc}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Saved Recent Shorts History (localStorage) */}
