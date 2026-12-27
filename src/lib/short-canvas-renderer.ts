@@ -567,6 +567,7 @@ function drawCaptions(
       const wWidth = ctx.measureText(displayWord).width;
       const isActive = timeSec >= w.startSec && timeSec <= w.endSec;
       const isSpoken = timeSec > w.endSec;
+      const isKeyword = w.isPowerWord || isViralPowerKeyword(w.word);
 
       if (style === 'hormozi') {
         ctx.save();
@@ -581,42 +582,57 @@ function drawCaptions(
         }
         ctx.textAlign = 'left';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 14;
+        ctx.miterLimit = 2;
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 6;
+        ctx.lineWidth = isKeyword ? 16 : 14;
         ctx.strokeStyle = '#000000';
         ctx.strokeText(displayWord, cursorX, y);
         ctx.fillStyle = isActive
-          ? '#facc15'
-          : isSpoken
-            ? '#ffffff'
-            : w.isPowerWord
-              ? '#fde047'
-              : 'rgba(255,255,255,0.72)';
+          ? isKeyword
+            ? '#22d3ee'
+            : '#facc15'
+          : isKeyword
+            ? '#facc15'
+            : isSpoken
+              ? '#ffffff'
+              : 'rgba(255,255,255,0.76)';
         ctx.fillText(displayWord, cursorX, y);
         ctx.restore();
       } else if (style === 'neon') {
         ctx.save();
         ctx.textAlign = 'left';
+        ctx.lineJoin = 'round';
         if (isActive) {
-          ctx.shadowColor = scene.accentHex;
+          const activeAccent = isKeyword ? '#22d3ee' : scene.accentHex;
+          ctx.shadowColor = activeAccent;
           ctx.shadowBlur = 32;
-          ctx.fillStyle = `${scene.accentHex}33`;
-          ctx.strokeStyle = scene.accentHex;
+          ctx.fillStyle = `${activeAccent}33`;
+          ctx.strokeStyle = activeAccent;
           ctx.lineWidth = 3;
           ctx.beginPath();
           ctx.roundRect(cursorX - 14, y - fontSize * 0.62, wWidth + 28, fontSize * 1.24, 18);
           ctx.fill();
           ctx.stroke();
 
-          ctx.fillStyle = '#ffffff';
+          ctx.lineWidth = 10;
+          ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+          ctx.strokeText(displayWord, cursorX, y);
+          ctx.fillStyle = isKeyword ? '#fef08a' : '#ffffff';
           ctx.fillText(displayWord, cursorX, y);
         } else {
-          ctx.shadowColor = w.isPowerWord ? scene.accentHex : 'rgba(0,0,0,0.9)';
-          ctx.shadowBlur = w.isPowerWord ? 18 : 10;
-          ctx.fillStyle = isSpoken
-            ? '#e0f2fe'
-            : w.isPowerWord
-              ? scene.accentHex
-              : 'rgba(255,255,255,0.62)';
+          ctx.shadowColor = isKeyword ? '#22d3ee' : 'rgba(0,0,0,0.92)';
+          ctx.shadowBlur = isKeyword ? 20 : 12;
+          ctx.lineWidth = isKeyword ? 10 : 8;
+          ctx.strokeStyle = '#000000';
+          ctx.strokeText(displayWord, cursorX, y);
+          ctx.fillStyle = isKeyword
+            ? '#22d3ee'
+            : isSpoken
+              ? '#e0f2fe'
+              : 'rgba(255,255,255,0.68)';
           ctx.fillText(displayWord, cursorX, y);
         }
         ctx.restore();
@@ -624,12 +640,20 @@ function drawCaptions(
         // Minimal Glass
         ctx.save();
         ctx.textAlign = 'left';
+        ctx.lineJoin = 'round';
+        ctx.shadowColor = 'rgba(0,0,0,0.85)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 3;
         if (isActive) {
-          ctx.fillStyle = scene.accentHex;
+          ctx.fillStyle = isKeyword ? '#facc15' : scene.accentHex;
           ctx.fillRect(cursorX, y + fontSize * 0.48, wWidth, 6);
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = isKeyword ? '#fef08a' : '#ffffff';
         } else {
-          ctx.fillStyle = isSpoken ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.52)';
+          ctx.fillStyle = isKeyword
+            ? '#facc15'
+            : isSpoken
+              ? 'rgba(255,255,255,0.95)'
+              : 'rgba(255,255,255,0.58)';
         }
         ctx.fillText(displayWord, cursorX, y);
         ctx.restore();
@@ -638,6 +662,24 @@ function drawCaptions(
       cursorX += wWidth + spaceW;
     }
   });
+}
+
+const SMART_POWER_WORDS = new Set([
+  'never', 'secret', 'secrets', 'brain', 'shocking', 'million', 'millions',
+  'billion', 'billions', 'stop', 'actually', 'truth', 'deadly', 'impossible',
+  'hidden', 'proven', 'warning', 'danger', 'real', 'mind', 'freeze', 'wait',
+  'watch', 'always', 'only', 'first', 'forever', 'instant', 'instantly',
+  'nobody', 'everyone', 'weird', 'crazy', 'terrifying', 'power', 'kill',
+  'kills', 'hack', 'trick', 'lies', 'fact', 'facts', 'science', 'space',
+]);
+
+function isViralPowerKeyword(rawWord: string): boolean {
+  if (!rawWord) return false;
+  if (/\d/.test(rawWord) || rawWord.includes('%') || rawWord.endsWith('!')) {
+    return true;
+  }
+  const clean = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return SMART_POWER_WORDS.has(clean);
 }
 
 export interface RenderMediaOptions {
@@ -706,7 +748,9 @@ function drawKenBurnsImage(
   img: HTMLImageElement,
   sceneTime: number,
   sceneDuration: number,
-  sceneNumber: number
+  sceneNumber: number,
+  extraZoom = 1,
+  alpha = 1
 ) {
   const natW = img.naturalWidth || img.width;
   const natH = img.naturalHeight || img.height;
@@ -715,7 +759,7 @@ function drawKenBurnsImage(
   const progress = Math.min(1, Math.max(0, sceneTime / Math.max(0.5, sceneDuration)));
   // Gentle alternating zoom/pan direction per scene
   const zoomIn = sceneNumber % 2 === 1;
-  const zoom = zoomIn ? 1.04 + progress * 0.09 : 1.13 - progress * 0.09;
+  const zoom = (zoomIn ? 1.04 + progress * 0.09 : 1.13 - progress * 0.09) * extraZoom;
   const panDirX = sceneNumber % 3 === 0 ? -1 : 1;
   const panDirY = sceneNumber % 2 === 0 ? -1 : 1;
   const panX = (progress - 0.5) * 34 * panDirX;
@@ -734,18 +778,36 @@ function drawKenBurnsImage(
   }
 
   ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
   ctx.translate(CANVAS_W / 2 + panX, CANVAS_H / 2 + panY);
   ctx.scale(zoom, zoom);
   ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   ctx.restore();
+}
+
+/**
+ * Applies a subtle unified cinematic color grade & readability scrim so all 5 scene
+ * images (regardless of source) look like one cohesive high-production Short.
+ */
+function drawUnifiedColorGrade(ctx: CanvasRenderingContext2D) {
+  // Subtle cool-teal shadows / warm top kiss grade
+  ctx.save();
+  const grade = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+  grade.addColorStop(0, 'rgba(14, 165, 233, 0.09)');
+  grade.addColorStop(0.5, 'rgba(15, 23, 42, 0.06)');
+  grade.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
+  ctx.fillStyle = grade;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
   // Soft dark scrim overlay so captions pop cleanly over any photo
   const scrim = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-  scrim.addColorStop(0, 'rgba(2, 6, 23, 0.52)');
-  scrim.addColorStop(0.5, 'rgba(2, 6, 23, 0.36)');
-  scrim.addColorStop(1, 'rgba(2, 6, 23, 0.68)');
+  scrim.addColorStop(0, 'rgba(2, 6, 23, 0.5)');
+  scrim.addColorStop(0.45, 'rgba(2, 6, 23, 0.28)');
+  scrim.addColorStop(0.75, 'rgba(2, 6, 23, 0.52)');
+  scrim.addColorStop(1, 'rgba(2, 6, 23, 0.72)');
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.restore();
 }
 
 function drawChannelWatermark(ctx: CanvasRenderingContext2D, watermark?: string) {
@@ -782,28 +844,76 @@ export function drawShortFrame(
 ) {
   const { scene, sceneTime } = getSceneTiming(short.scenes, timeSec);
   const progress = Math.min(1, Math.max(0, timeSec / short.totalDurationSec));
+  const sceneIdx = short.scenes.findIndex((s) => s.sceneNumber === scene.sceneNumber);
+  const prevScene = sceneIdx > 0 ? short.scenes[sceneIdx - 1] : null;
   const customImg =
     media?.sceneBgImages?.[scene.sceneNumber] ?? media?.globalBgImage ?? null;
+  const prevImg = prevScene
+    ? (media?.sceneBgImages?.[prevScene.sceneNumber] ?? media?.globalBgImage ?? null)
+    : null;
 
-  // Visual Pattern Interrupt: subtle 120ms Zoom Punch on every scene transition
-  const isPunching = scene.sceneNumber > 1 && sceneTime < 0.12;
-  const punchFactor = isPunching
-    ? 1 + 0.048 * Math.pow(1 - sceneTime / 0.12, 2)
-    : 1;
+  // Smooth 200ms Crossfade + Whip-Zoom transition between outgoing & incoming scenes
+  const CROSSFADE_SEC = 0.2;
+  const isCrossfading = Boolean(prevScene && sceneTime < CROSSFADE_SEC);
+  const rawT = isCrossfading ? Math.min(1, Math.max(0, sceneTime / CROSSFADE_SEC)) : 1;
+  // Ease-out cubic for snappy whip-zoom deceleration
+  const easeT = 1 - Math.pow(1 - rawT, 3);
 
   ctx.save();
-  if (isPunching) {
-    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
-    ctx.scale(punchFactor, punchFactor);
-    ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+  // Clear canvas base
+  ctx.fillStyle = '#020617';
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+  // 1a. Outgoing scene during 200ms crossfade + whip-zoom out
+  if (isCrossfading && prevScene) {
+    const outgoingZoom = 1 + easeT * 0.14;
+    if (prevImg) {
+      drawKenBurnsImage(
+        ctx,
+        prevImg,
+        prevScene.durationSec,
+        prevScene.durationSec,
+        prevScene.sceneNumber,
+        outgoingZoom,
+        1 - easeT
+      );
+    } else {
+      ctx.save();
+      ctx.globalAlpha = 1 - easeT;
+      ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+      ctx.scale(outgoingZoom, outgoingZoom);
+      ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+      drawCategoryBackground(ctx, short.category, prevScene, timeSec, state);
+      ctx.restore();
+    }
   }
 
-  // 1. Custom Ken Burns background image OR automatic cinematic category background
+  // 1b. Incoming scene with whip-zoom deceleration into steady Ken Burns
+  const incomingWhipZoom = isCrossfading ? 1.16 - easeT * 0.16 : 1;
   if (customImg) {
-    drawKenBurnsImage(ctx, customImg, sceneTime, scene.durationSec, scene.sceneNumber);
+    drawKenBurnsImage(
+      ctx,
+      customImg,
+      sceneTime,
+      scene.durationSec,
+      scene.sceneNumber,
+      incomingWhipZoom,
+      isCrossfading ? easeT : 1
+    );
   } else {
+    ctx.save();
+    if (isCrossfading) {
+      ctx.globalAlpha = easeT;
+      ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+      ctx.scale(incomingWhipZoom, incomingWhipZoom);
+      ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+    }
     drawCategoryBackground(ctx, short.category, scene, timeSec, state);
+    ctx.restore();
   }
+
+  // 1c. Unified cinematic Color Grade + readability scrim
+  drawUnifiedColorGrade(ctx);
 
   // 2. Central animated vector icon for the scene
   drawCentralVectorIcon(ctx, scene.sceneNumber, scene.accentHex, timeSec, scene.iconType);
@@ -867,9 +977,9 @@ export function drawShortFrame(
     ctx.fillText('AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 96);
   }
 
-  // 9. Brief cinematic flash transition on scene cuts
+  // 9. Subtle cinematic light pulse on scene cuts (complements 200ms crossfade + whip-zoom)
   if (scene.sceneNumber > 1 && sceneTime < 0.2) {
-    const flashAlpha = (1 - sceneTime / 0.2) * 0.42;
+    const flashAlpha = (1 - sceneTime / 0.2) * 0.14;
     ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   }

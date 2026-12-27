@@ -238,12 +238,15 @@ export function OneClickShortStudio() {
   const [visualStyle, setVisualStyle] = useState<VisualStyleId>('Cinematic Realism');
   const [sceneImageSources, setSceneImageSources] = useState<Record<number, string>>({});
   const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
+  const [autoProduceStep, setAutoProduceStep] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [autoProduceLabel, setAutoProduceLabel] = useState<string | null>(null);
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
   const [regeneratingScenes, setRegeneratingScenes] = useState<Record<number, boolean>>({});
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exportedPreviewRef = useRef<HTMLDivElement | null>(null);
   const visualStateRef = useRef<SceneVisualState>(createSceneVisualState());
   const rafRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(0);
@@ -413,7 +416,7 @@ export function OneClickShortStudio() {
       seed?: string,
       overrideStyle?: VisualStyleId,
       overridePrompt?: string
-    ): Promise<boolean> => {
+    ): Promise<HTMLImageElement | null> => {
       const prompt =
         overridePrompt?.trim() ||
         scene.visualPrompt?.trim() ||
@@ -426,11 +429,11 @@ export function OneClickShortStudio() {
             category
           )}&style=${encodeURIComponent(effectiveStyle)}&seed=${encodeURIComponent(effectiveSeed)}`
         );
-        if (!res.ok) return false;
+        if (!res.ok) return null;
         const sourceHeader = res.headers.get('X-Image-Source') || 'Photo';
         const cacheHeader = res.headers.get('X-Image-Cache');
         const blob = await res.blob();
-        if (!blob.type.startsWith('image/') || blob.size < 4000) return false;
+        if (!blob.type.startsWith('image/') || blob.size < 4000) return null;
 
         const url = URL.createObjectURL(blob);
         const loaded = await new Promise<HTMLImageElement | null>((resolve) => {
@@ -443,7 +446,7 @@ export function OneClickShortStudio() {
           img.src = url;
         });
 
-        if (!loaded) return false;
+        if (!loaded) return null;
 
         setSceneBgUrls((prev) => {
           if (prev[scene.sceneNumber]) URL.revokeObjectURL(prev[scene.sceneNumber]);
@@ -454,37 +457,45 @@ export function OneClickShortStudio() {
           ...prev,
           [scene.sceneNumber]: cacheHeader === 'HIT' ? `${sourceHeader} (Cache)` : sourceHeader,
         }));
-        return true;
+        return loaded;
       } catch {
-        return false;
+        return null;
       }
     },
     [visualStyle]
   );
 
   const fetchAllSceneImages = useCallback(
-    async (data: OneClickShortData, overrideStyle?: VisualStyleId) => {
+    async (
+      data: OneClickShortData,
+      overrideStyle?: VisualStyleId
+    ): Promise<Record<number, HTMLImageElement | null>> => {
       const total = data.scenes.length;
-      if (total === 0) return;
+      if (total === 0) return {};
       let done = 0;
+      const loadedMap: Record<number, HTMLImageElement | null> = {};
       const styleToUse = overrideStyle ?? visualStyle;
       setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total} (${styleToUse})...`);
       const batchSeed = String(Date.now());
 
       await Promise.all(
         data.scenes.map(async (scene) => {
-          await fetchSingleSceneImage(
+          const img = await fetchSingleSceneImage(
             scene,
             data.category,
             `${batchSeed}-${scene.sceneNumber}`,
             styleToUse
           );
+          if (img) {
+            loadedMap[scene.sceneNumber] = img;
+          }
           done += 1;
           setImageLoadStatus(`טוען תמונות לסצנות ${done} מתוך ${total}...`);
         })
       );
 
       setImageLoadStatus(`כל ${total} התמונות מוכנות (${styleToUse})`);
+      return loadedMap;
     },
     [fetchSingleSceneImage, visualStyle]
   );
@@ -1133,51 +1144,59 @@ export function OneClickShortStudio() {
     }
     exportRecorderRef.current = null;
     setIsExporting(false);
+    setAutoProduceStep(0);
+    setAutoProduceLabel(null);
     setExportProgress(0);
     setExportEtaSec(null);
     setExportStatus('הייצוא בוטל והזיכרון נוקה.');
   }, []);
 
-  const handleExportVideo = useCallback(async () => {
-    if (isExporting) return;
-    const canvas = canvasRef.current;
-    if (!canvas || typeof MediaRecorder === 'undefined') {
-      setExportStatus('הדפדפן אינו תומך בייצוא MediaRecorder. נסו Chrome או Edge.');
-      return;
-    }
-
-    stopAllAudio();
-    exportCancelledRef.current = false;
-    setIsPlaying(false);
-    setIsExporting(true);
-    setExportProgress(0);
-    setLastExportMeta(null);
-    setExportedVideoUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setExportStatus('מכין קריינות מסונכרנת ו-AudioContext...');
-
-    // Wake AudioContext immediately inside user gesture
-    let exportAudioCtx: AudioContext | null = null;
-    try {
-      exportAudioCtx = new AudioContext();
-      if (exportAudioCtx.state === 'suspended') {
-        await exportAudioCtx.resume().catch(() => {});
+  const handleExportVideo = useCallback(
+    async (overrides?: {
+      data?: OneClickShortData;
+      buffers?: Array<ArrayBuffer | null>;
+      sceneImages?: Record<number, HTMLImageElement | null>;
+    }) => {
+      if (isExporting) return;
+      const canvas = canvasRef.current;
+      if (!canvas || typeof MediaRecorder === 'undefined') {
+        setExportStatus('הדפדפן אינו תומך בייצוא MediaRecorder. נסו Chrome או Edge.');
+        return;
       }
-    } catch {
-      exportAudioCtx = null;
-    }
 
-    // Ensure per-scene TTS buffers are ready & durations synced to real audio lengths
-    let activeData = shortData;
-    let activeBuffers = sceneTtsBuffersRef.current;
-    if (!activeBuffers.some((b) => b && b.byteLength > 0)) {
-      const synced = await synthesizeAllScenesTts(shortData, voice, narrationSpeed);
-      activeData = synced.syncedData;
-      activeBuffers = synced.buffers;
-      setShortData(synced.syncedData);
-    }
+      stopAllAudio();
+      exportCancelledRef.current = false;
+      setIsPlaying(false);
+      setIsExporting(true);
+      setExportProgress(0);
+      setLastExportMeta(null);
+      setExportedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setExportStatus('מכין קריינות מסונכרנת ו-AudioContext...');
+
+      // Wake AudioContext immediately inside user gesture
+      let exportAudioCtx: AudioContext | null = null;
+      try {
+        exportAudioCtx = new AudioContext();
+        if (exportAudioCtx.state === 'suspended') {
+          await exportAudioCtx.resume().catch(() => {});
+        }
+      } catch {
+        exportAudioCtx = null;
+      }
+
+      // Ensure per-scene TTS buffers are ready & durations synced to real audio lengths
+      let activeData = overrides?.data ?? shortData;
+      let activeBuffers = overrides?.buffers ?? sceneTtsBuffersRef.current;
+      if (!activeBuffers.some((b) => b && b.byteLength > 0)) {
+        const synced = await synthesizeAllScenesTts(activeData, voice, narrationSpeed);
+        activeData = synced.syncedData;
+        activeBuffers = synced.buffers;
+        setShortData(synced.syncedData);
+      }
+      const activeSceneBgImages = overrides?.sceneImages ?? sceneBgImages;
 
     const activeEffectiveDuration = Number(
       (activeData.totalDurationSec / narrationSpeed).toFixed(2)
@@ -1335,6 +1354,11 @@ export function OneClickShortStudio() {
       setExportEtaSec(0);
       setExportStatus(`הווידאו הורד ואומת (${picked.format} · ${formatFileSize(blob.size)})!`);
       setIsExporting(false);
+      setAutoProduceStep(0);
+      setAutoProduceLabel(null);
+      setTimeout(() => {
+        exportedPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 150);
     };
 
     recorder.start(200);
@@ -1359,6 +1383,7 @@ export function OneClickShortStudio() {
 
       drawShortFrame(ctx, activeData, modelTime, visualStateRef.current, captionStyle, {
         ...renderMediaOptions,
+        sceneBgImages: activeSceneBgImages,
         waveformLevels,
       });
       setCurrentTime(elapsedSec);
@@ -1385,6 +1410,7 @@ export function OneClickShortStudio() {
     musicVolume,
     narrationSpeed,
     renderMediaOptions,
+    sceneBgImages,
     sfxEnabled,
     shortData,
     showWaveform,
@@ -1392,6 +1418,83 @@ export function OneClickShortStudio() {
     synthesizeAllScenesTts,
     voice,
     voiceVolume,
+  ]);
+
+  const handleFullAutoProduce = useCallback(async () => {
+    if (isGenerating || isExporting || autoProduceStep > 0) return;
+
+    const targetTopic = topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish;
+    const targetCat = selectedCategory;
+
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setExportStatus(null);
+    setLastExportMeta(null);
+    setExportedVideoUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setEditingSceneNumber(null);
+    ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
+
+    try {
+      // Step 1 of 4: Write viral English script
+      setAutoProduceStep(1);
+      setAutoProduceLabel('שלב 1 מתוך 4: כותב תסריט אנגלי ויראלי...');
+      setIsGenerating(true);
+      const settings = loadStudioSettings();
+      const generated = await generateOneClickShort(
+        targetTopic,
+        targetCat,
+        settings.geminiApiKey
+      );
+      setShortData(generated);
+      setOriginalShortData(generated);
+
+      // Step 2 of 4: Generate 5 real 9:16 scene images
+      setAutoProduceStep(2);
+      setAutoProduceLabel('שלב 2 מתוך 4: יוצר 5 תמונות 9:16 אמיתיות...');
+      const loadedImages = await fetchAllSceneImages(generated, visualStyle);
+
+      // Step 3 of 4: Synthesize English narration & sync durations
+      setAutoProduceStep(3);
+      setAutoProduceLabel('שלב 3 מתוך 4: מקליט קריינות אנגלית ומוזיקה...');
+      const ttsResult = await synthesizeAllScenesTts(generated, voice, narrationSpeed);
+      setShortData(ttsResult.syncedData);
+      setOriginalShortData(ttsResult.syncedData);
+      persistShortSnapshot(ttsResult.syncedData);
+      setIsGenerating(false);
+
+      // Step 4 of 4: Export 1080x1920 video directly with fresh assets
+      setAutoProduceStep(4);
+      setAutoProduceLabel('שלב 4 מתוך 4: מייצא וידאו 1080×1920...');
+      await handleExportVideo({
+        data: ttsResult.syncedData,
+        buffers: ttsResult.buffers,
+        sceneImages: loadedImages,
+      });
+    } catch {
+      setIsGenerating(false);
+      setAutoProduceStep(0);
+      setAutoProduceLabel(null);
+      setExportStatus('הייצור האוטומטי הופסק עקב שגיאה. נסו שוב.');
+    }
+  }, [
+    autoProduceStep,
+    fetchAllSceneImages,
+    handleExportVideo,
+    isExporting,
+    isGenerating,
+    narrationSpeed,
+    persistShortSnapshot,
+    selectedCategory,
+    stopAllAudio,
+    synthesizeAllScenesTts,
+    topicInput,
+    visualStyle,
+    voice,
   ]);
 
   const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
@@ -1461,17 +1564,86 @@ export function OneClickShortStudio() {
             type="button"
             id="one-click-generate-btn"
             dir="ltr"
-            disabled={isGenerating || isExporting}
+            disabled={isGenerating || isExporting || autoProduceStep > 0}
             onClick={() => void handleOneClickGenerate()}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-6 py-3.5 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-3.5 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
           >
-            {isGenerating ? (
+            {isGenerating && autoProduceStep === 0 ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <Wand2 className="h-4 w-4" />
             )}
-            <span>{isGenerating ? 'Generating...' : 'Generate Full English Short'}</span>
+            <span>{isGenerating && autoProduceStep === 0 ? 'Generating...' : 'Generate Full English Short'}</span>
           </button>
+        </div>
+
+        {/* 1-Click Full Auto Produce Primary Action + 4-Step Progress Bar */}
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            id="full-auto-produce-btn"
+            disabled={isGenerating || isExporting || autoProduceStep > 0}
+            onClick={() => void handleFullAutoProduce()}
+            className="inline-flex w-full items-center justify-center gap-2.5 rounded-xl border border-amber-300/40 bg-gradient-to-l from-amber-400 via-orange-400 to-rose-400 px-6 py-3.5 text-sm font-black text-slate-950 shadow-xl shadow-amber-500/20 transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+          >
+            {autoProduceStep > 0 ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Zap className="h-4 w-4 fill-slate-950" />
+            )}
+            <span>
+              {autoProduceStep > 0 && autoProduceLabel
+                ? autoProduceLabel
+                : 'צור וייצא סרטון מוכן בקליק אחד (תסריט → 5 תמונות → קריינות → וידאו 1080×1920)'}
+            </span>
+          </button>
+
+          {autoProduceStep > 0 && (
+            <div className="rounded-xl border border-amber-400/30 bg-slate-950/90 p-3 space-y-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  { step: 1, title: '1/4 תסריט אנגלי' },
+                  { step: 2, title: '2/4 5 תמונות 9:16' },
+                  { step: 3, title: '3/4 קריינות ומוזיקה' },
+                  { step: 4, title: '4/4 ייצוא 1080×1920' },
+                ].map((item) => {
+                  const done = autoProduceStep > item.step;
+                  const active = autoProduceStep === item.step;
+                  return (
+                    <div
+                      key={item.step}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                        done
+                          ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                          : active
+                            ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                            : 'border-white/10 bg-white/5 text-zinc-500'
+                      }`}
+                    >
+                      {done ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" />
+                      ) : active ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                      ) : null}
+                      <span>{item.title}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-amber-400 via-cyan-400 to-emerald-400 transition-all duration-300"
+                  style={{
+                    width: `${
+                      autoProduceStep === 4
+                        ? 75 + Math.round(exportProgress * 0.25)
+                        : (autoProduceStep - 0.5) * 25
+                    }%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Compact Category + Viral Idea Chips */}
@@ -2602,7 +2774,7 @@ export function OneClickShortStudio() {
               type="button"
               id="export-video-btn"
               disabled={isExporting}
-              onClick={handleExportVideo}
+              onClick={() => void handleExportVideo()}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition-all hover:bg-emerald-300 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
             >
               {isExporting ? (
@@ -2686,7 +2858,10 @@ export function OneClickShortStudio() {
             )}
 
             {exportedVideoUrl && (
-              <div className="space-y-1.5 rounded-xl border border-emerald-400/35 bg-black/45 p-2.5">
+              <div
+                ref={exportedPreviewRef}
+                className="space-y-2 rounded-xl border border-emerald-400/45 bg-black/55 p-2.5 shadow-lg shadow-emerald-500/10"
+              >
                 <p className="text-center text-[11px] font-bold text-emerald-200">
                   צפה בקובץ שיוצא לפני העלאה
                 </p>
@@ -2696,6 +2871,14 @@ export function OneClickShortStudio() {
                   playsInline
                   className="mx-auto block aspect-[9/16] max-h-[340px] w-full rounded-lg bg-black"
                 />
+                <a
+                  href={exportedVideoUrl}
+                  download={lastExportMeta?.filename || 'agent-city-short-1080x1920.webm'}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/25 transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>הורדה ישירה של הקובץ המוכן</span>
+                </a>
               </div>
             )}
           </div>
