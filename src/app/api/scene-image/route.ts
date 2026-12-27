@@ -10,6 +10,9 @@ export type VisualStyleId =
   | 'Sci-Fi Neon'
   | 'Dramatic Documentary';
 
+const APP_USER_AGENT =
+  'AgentCityGlobal/1.0 (https://github.com/yishaim2-gif/agent-city-global; web-app)';
+
 const STYLE_PROMPT_MAP: Record<VisualStyleId, string> = {
   'Cinematic Realism':
     'cinematic hyper-realistic vertical 9:16 photography, dramatic volumetric lighting, 35mm lens, shallow depth of field, rich natural color grading, ultra sharp, no text, no watermark',
@@ -30,27 +33,37 @@ const STOP_WORDS = new Set([
   'ultra', 'detailed', '4k', '8k', 'hdr', 'depth', 'field', 'close', 'wide',
   'scene', 'image', 'no', 'on', 'in', 'of', 'to', 'a', 'an', 'is', 'are', 'at',
   'render', 'unreal', 'engine', 'neon', 'noir', 'documentary', 'film', 'grain',
-  'sharp', 'contrast', 'color', 'grading', 'lens',
+  'sharp', 'contrast', 'color', 'grading', 'lens', 'opening', 'illustrating',
+  'intense', 'volumetric', 'light', 'rays', 'deep', 'atmosphere', 'moody',
+  'environment', 'glowing', 'particles', 'perspective', 'crisp', 'rim', 'prism',
+  'reflections', 'reveal', 'suspended', 'atmospheric', 'breathtaking', 'scale',
+  'focus', 'photorealistic', 'why', 'what', 'how', 'nobody', 'actually', 'every',
+  'most', 'people', 'rule', 'rules', 'truth', 'secret', 'secrets', 'hidden',
 ]);
 
-const BANNED_WIKI_TERMS = [
-  'svg', 'map', 'diagram', 'chart', 'graph', 'logo', 'icon', 'flag',
-  'coat of arms', 'coat_of_arms', 'seal', 'emblem', 'illustration',
-  'drawing', 'sketch', 'cartoon', 'vector', 'plan', 'schema', 'blueprint',
-  'infographic', 'table', 'timeline', 'poster', 'cover', 'manuscript',
-  'stamp', 'coin', 'plaque', 'sign',
+const BANNED_IMAGE_TERMS = [
+  '.svg', 'svg', 'map', 'diagram', 'chart', 'graph', 'logo', 'icon', 'flag',
+  'coat_of_arms', 'coat of arms', 'seal', 'emblem', 'cartoon', 'vector',
+  'schema', 'blueprint', 'infographic', 'table', 'timeline', 'stamp', 'plaque',
+  'disambig', 'commons-logo', 'question_book', 'ambox', 'wiki_letter',
 ];
 
-const CATEGORY_FALLBACK_KEYWORDS: Record<string, string> = {
-  'Psychology Facts': 'human portrait dramatic light emotion',
-  'Mind-Blowing Science': 'laboratory physics experiment light',
-  'Space Mysteries': 'galaxy nebula telescope night sky',
-  'History Secrets': 'ancient temple ruins architecture',
-  'AI and Tech': 'modern technology server room circuit',
-  'Stoic Life Rules': 'marble statue classical architecture light',
-  'Hidden Human Body Facts': 'human eye biology macro light',
-  'Billionaire Habits': 'luxury city skyline night architecture',
+const CATEGORY_CLEAN_KEYWORDS: Record<string, string[]> = {
+  'Psychology Facts': ['Human brain', 'Brain', 'Neuron', 'Psychology', 'Human eye'],
+  'Mind-Blowing Science': ['Physics', 'Lightning', 'Crystal', 'Water', 'Chemistry'],
+  'Space Mysteries': ['Black hole', 'Milky Way', 'Nebula', 'Galaxy', 'Astronaut'],
+  'History Secrets': ['Great Pyramid of Giza', 'Cleopatra', 'Vikings', 'Library of Alexandria', 'Colosseum'],
+  'AI and Tech': ['Quantum computing', 'Supercomputer', 'Microprocessor', 'Data center', 'Artificial intelligence'],
+  'Stoic Life Rules': ['Marcus Aurelius', 'Seneca the Younger', 'Stoicism', 'Pantheon, Rome', 'Parthenon'],
+  'Hidden Human Body Facts': ['Human eye', 'Human heart', 'Skeleton', 'DNA', 'Red blood cell'],
+  'Billionaire Habits': ['New York City', 'Manhattan', 'Skyscraper', 'Financial District', 'Clock'],
 };
+
+const SPACE_SCIENCE_TERMS = [
+  'space', 'black hole', 'planet', 'galaxy', 'nebula', 'star', 'astronaut',
+  'cosmos', 'universe', 'moon', 'mars', 'sun', 'orbit', 'nasa', 'earth',
+  'telescope', 'rocket', 'comet', 'supernova', 'solar',
+];
 
 interface CachedImage {
   buffer: Buffer;
@@ -61,10 +74,12 @@ interface CachedImage {
 const MAX_CACHE_SIZE = 40;
 const imageCache = new Map<string, CachedImage>();
 
+// Track Pollinations free-tier 45s rate limit so scenes 2-5 skip immediately instead of waiting
+let pollinationsCooldownUntil = 0;
+
 function cacheGet(key: string): CachedImage | null {
   const entry = imageCache.get(key);
   if (!entry) return null;
-  // Refresh LRU position
   imageCache.delete(key);
   imageCache.set(key, entry);
   return entry;
@@ -89,20 +104,40 @@ function resolveStyle(rawStyle: string | null): VisualStyleId {
   return 'Cinematic Realism';
 }
 
-function extractKeywords(prompt: string, category: string): string {
-  const words = `${prompt} ${category}`
+function extractKeywordList(prompt: string, category: string): string[] {
+  const promptWords = prompt
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
-  const unique = Array.from(new Set(words)).slice(0, 4);
-  return unique.length > 0 ? unique.join(' ') : 'dramatic nature cosmos';
+  const uniquePrompt = Array.from(new Set(promptWords));
+  if (uniquePrompt.length > 0) return uniquePrompt;
+
+  return category
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
 }
 
 function hashSeed(seed: string): number {
   return Math.abs(
     seed.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 0)
   );
+}
+
+function isCleanPhotoUrl(url: string, title = ''): boolean {
+  const lower = `${url} ${title}`.toLowerCase();
+  if (BANNED_IMAGE_TERMS.some((term) => lower.includes(term))) {
+    return false;
+  }
+  return true;
+}
+
+function isSpaceOrScienceQuery(prompt: string, category: string): boolean {
+  if (category === 'Space Mysteries') return true;
+  const combined = `${prompt} ${category}`.toLowerCase();
+  return SPACE_SCIENCE_TERMS.some((t) => combined.includes(t));
 }
 
 async function fetchImageBytes(
@@ -116,7 +151,14 @@ async function fetchImageBytes(
     const res = await fetch(url, { signal: controller.signal, headers });
     if (!res.ok) return null;
     const contentType = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-    if (!contentType.startsWith('image/') || contentType.includes('svg')) return null;
+    if (
+      contentType !== 'image/jpeg' &&
+      contentType !== 'image/jpg' &&
+      contentType !== 'image/png' &&
+      contentType !== 'image/webp'
+    ) {
+      return null;
+    }
 
     const arr = await res.arrayBuffer();
     if (arr.byteLength < 8000) return null;
@@ -131,26 +173,52 @@ async function fetchImageBytes(
 async function fetchFromPollinations(
   rawPrompt: string,
   style: VisualStyleId,
-  seed: string,
-  model: 'flux' | 'turbo',
-  timeoutMs: number
+  seed: string
 ): Promise<CachedImage | null> {
-  const styleSuffix = STYLE_PROMPT_MAP[style];
-  const enhancedPrompt = `${rawPrompt}, ${styleSuffix}`;
-  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-    enhancedPrompt
-  )}?width=720&height=1280&nologo=true&model=${model}&seed=${encodeURIComponent(seed)}`;
+  const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
+  if (!apiKey && Date.now() < pollinationsCooldownUntil) {
+    return null;
+  }
 
-  const result = await fetchImageBytes(url, timeoutMs, {
-    'User-Agent':
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
-    Accept: 'image/jpeg,image/webp,image/png,image/*;q=0.8',
-  });
-  if (!result) return null;
-  return {
-    ...result,
-    source: model === 'flux' ? 'AI-Flux' : 'AI-Turbo',
-  };
+  // Keep prompt compact so Pollinations renders rapidly
+  const compactPrompt = rawPrompt.trim().slice(0, 180);
+  const styleHint = style === 'Cinematic Realism' ? 'cinematic photo 9:16 no text' : `${style} 9:16 no text`;
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+    `${compactPrompt}, ${styleHint}`
+  )}?width=576&height=1024&nologo=true&seed=${encodeURIComponent(seed)}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 11000);
+  try {
+    const headers: Record<string, string> = {
+      'User-Agent': APP_USER_AGENT,
+      Accept: 'image/jpeg,image/webp,image/png',
+    };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+
+    const res = await fetch(url, { signal: controller.signal, headers });
+    if (res.status === 402 || res.status === 429) {
+      pollinationsCooldownUntil = Date.now() + 45_000;
+      return null;
+    }
+    if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+    if (!contentType.startsWith('image/') || contentType.includes('svg')) return null;
+
+    const arr = await res.arrayBuffer();
+    if (arr.byteLength < 8000) return null;
+    return {
+      buffer: Buffer.from(arr),
+      contentType,
+      source: 'Pollinations-AI',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 interface PexelsPhoto {
@@ -162,14 +230,13 @@ interface PexelsPhoto {
 }
 
 async function fetchFromPexels(
-  prompt: string,
-  category: string,
+  keywords: string[],
   seed: string
 ): Promise<CachedImage | null> {
   const apiKey = process.env.PEXELS_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const query = extractKeywords(prompt, category);
+  const query = keywords.slice(0, 3).join(' ') || 'dramatic nature';
   const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(
     query
   )}&orientation=portrait&per_page=10`;
@@ -181,7 +248,7 @@ async function fetchFromPexels(
       signal: controller.signal,
       headers: {
         Authorization: apiKey,
-        'User-Agent': 'AgentCityGlobal/1.0',
+        'User-Agent': APP_USER_AGENT,
       },
     });
     if (!res.ok) return null;
@@ -205,7 +272,175 @@ async function fetchFromPexels(
   }
 }
 
-interface WikimediaPage {
+interface NasaSearchItem {
+  data?: Array<{ title?: string; media_type?: string }>;
+  links?: Array<{ href?: string; rel?: string; render?: string }>;
+}
+
+async function fetchFromNasa(
+  keywords: string[],
+  category: string,
+  seed: string
+): Promise<CachedImage | null> {
+  const attempts = [
+    keywords.slice(0, 3).join(' '),
+    keywords.slice(0, 2).join(' '),
+    category === 'Space Mysteries' ? 'deep space nebula galaxy' : keywords[0] || 'earth space',
+  ].filter((q) => q.trim().length > 0);
+
+  for (const query of attempts) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 6500);
+    try {
+      const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(
+        query
+      )}&media_type=image&page_size=12`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': APP_USER_AGENT },
+      });
+      if (!res.ok) continue;
+
+      const json = (await res.json()) as {
+        collection?: { items?: NasaSearchItem[] };
+      };
+      const items = (json.collection?.items ?? []).filter((item) => {
+        const href = item.links?.find((l) => l.rel === 'preview' || l.render === 'image')?.href;
+        const title = item.data?.[0]?.title || '';
+        return Boolean(href && isCleanPhotoUrl(href, title));
+      });
+      if (items.length === 0) continue;
+
+      const chosen = items[hashSeed(seed) % items.length];
+      const imageUrl = chosen.links?.find((l) => l.rel === 'preview' || l.render === 'image')?.href;
+      if (!imageUrl) continue;
+
+      const img = await fetchImageBytes(imageUrl, 7500, {
+        'User-Agent': APP_USER_AGENT,
+        Accept: 'image/jpeg,image/png,image/webp',
+      });
+      if (img) {
+        return { ...img, source: 'NASA-Photo' };
+      }
+    } catch {
+      // Try next query tier
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return null;
+}
+
+interface WikiPage {
+  title?: string;
+  thumbnail?: { source?: string; width?: number; height?: number };
+  original?: { source?: string; width?: number; height?: number };
+}
+
+async function fetchWikipediaPageImagesByTitles(
+  titles: string[],
+  seed: string
+): Promise<CachedImage | null> {
+  if (titles.length === 0) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  try {
+    const url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
+      titles.slice(0, 8).join('|')
+    )}&prop=pageimages&piprop=thumbnail|original&pithumbsize=1080&redirects=1&format=json`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': APP_USER_AGENT },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      query?: { pages?: Record<string, WikiPage> };
+    };
+    const pages = Object.values(json.query?.pages ?? {});
+    const candidates = pages
+      .map((p) => {
+        const candidateUrl = p.thumbnail?.source || p.original?.source;
+        const w = p.thumbnail?.width || p.original?.width || 0;
+        const h = p.thumbnail?.height || p.original?.height || 0;
+        return { title: p.title || '', url: candidateUrl || '', w, h };
+      })
+      .filter(
+        (c) => c.url && c.w >= 450 && isCleanPhotoUrl(c.url, c.title)
+      );
+
+    if (candidates.length === 0) return null;
+
+    // Prefer portrait/vertical or well-proportioned wide photography
+    candidates.sort((a, b) => {
+      const aRatio = a.h / Math.max(1, a.w);
+      const bRatio = b.h / Math.max(1, b.w);
+      return bRatio - aRatio;
+    });
+
+    const chosen = candidates[hashSeed(seed) % candidates.length];
+    const img = await fetchImageBytes(chosen.url, 8000, {
+      'User-Agent': APP_USER_AGENT,
+      Accept: 'image/jpeg,image/png,image/webp',
+    });
+    if (!img) return null;
+    return { ...img, source: 'Wikipedia-Photo' };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchFromWikipediaOpenSearch(
+  keywords: string[],
+  category: string,
+  seed: string
+): Promise<CachedImage | null> {
+  // 3-step smart keyword lookup: 3 words -> 2 words -> 1 word
+  const queries = Array.from(
+    new Set([
+      keywords.slice(0, 3).join(' '),
+      keywords.slice(0, 2).join(' '),
+      keywords[0] || '',
+    ].filter((q) => q.trim().length >= 3))
+  );
+
+  for (const q of queries) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const url = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
+        q
+      )}&limit=6&namespace=0&format=json`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': APP_USER_AGENT },
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as [string, string[]];
+      const titles = Array.isArray(json[1]) ? json[1] : [];
+      if (titles.length > 0) {
+        const found = await fetchWikipediaPageImagesByTitles(titles, seed);
+        if (found) return found;
+      }
+    } catch {
+      // Try next tier
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  // Category curated real article fallback (guaranteed zero CirrusSearch error!)
+  const curated = CATEGORY_CLEAN_KEYWORDS[category];
+  if (curated && curated.length > 0) {
+    const found = await fetchWikipediaPageImagesByTitles(curated, seed);
+    if (found) return found;
+  }
+
+  return null;
+}
+
+interface WikimediaCommonsPage {
   title?: string;
   imageinfo?: Array<{
     url?: string;
@@ -216,63 +451,83 @@ interface WikimediaPage {
   }>;
 }
 
-function isQualityWikiPhoto(page: WikimediaPage): boolean {
-  const titleLower = (page.title || '').toLowerCase();
-  if (BANNED_WIKI_TERMS.some((term) => titleLower.includes(term))) {
-    return false;
-  }
-  const info = page.imageinfo?.[0];
-  if (!info) return false;
-  if (info.mime !== 'image/jpeg' && info.mime !== 'image/webp') return false;
-  if ((info.width ?? 0) <= 600) return false;
-  return Boolean(info.thumburl || info.url);
-}
-
-async function fetchFromWikimedia(
-  keywords: string,
+async function fetchFromWikimediaCommons(
+  keywords: string[],
+  category: string,
   seed: string
 ): Promise<CachedImage | null> {
-  const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=18&gsrsearch=${encodeURIComponent(
-    `${keywords} filetype:bitmap`
-  )}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1080&format=json&origin=*`;
+  const catWord = category.split(/\s+/)[0] || 'nature';
+  // 3-tier smart search: 3 exact keywords -> 2 core keywords -> 1 keyword + category
+  const queries = Array.from(
+    new Set([
+      keywords.slice(0, 3).join(' '),
+      keywords.slice(0, 2).join(' '),
+      `${keywords[0] || ''} ${catWord}`.trim(),
+    ].filter((q) => q.length >= 3))
+  );
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  for (const q of queries) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5500);
+    try {
+      const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=12&gsrsearch=${encodeURIComponent(
+        q
+      )}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1080&format=json`;
+      const searchRes = await fetch(apiUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': APP_USER_AGENT },
+      });
+      if (!searchRes.ok) continue;
 
-  try {
-    const searchRes = await fetch(apiUrl, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'AgentCityGlobal/1.0 (https://github.com/yishaim2-gif/agent-city-global)',
-      },
-    });
-    if (!searchRes.ok) return null;
+      const json = (await searchRes.json()) as {
+        error?: { code?: string };
+        query?: { pages?: Record<string, WikimediaCommonsPage> };
+      };
+      // Skip immediately when Wikimedia CirrusSearch is temporarily overloaded
+      if (json.error?.code === 'cirrussearch-too-busy-error') {
+        return null;
+      }
 
-    const json = (await searchRes.json()) as {
-      query?: { pages?: Record<string, WikimediaPage> };
-    };
-    const pages = Object.values(json.query?.pages ?? {}).filter(isQualityWikiPhoto);
-    if (pages.length === 0) return null;
+      const candidates = Object.values(json.query?.pages ?? {})
+        .map((p) => ({ title: p.title || '', info: p.imageinfo?.[0] }))
+        .filter((item): item is { title: string; info: NonNullable<typeof item.info> } => {
+          const i = item.info;
+          if (!i) return false;
+          if (i.mime !== 'image/jpeg' && i.mime !== 'image/png' && i.mime !== 'image/webp') {
+            return false;
+          }
+          if ((i.width ?? 0) < 450) return false;
+          const imgUrl = i.thumburl || i.url || '';
+          return Boolean(imgUrl && isCleanPhotoUrl(imgUrl, item.title));
+        });
 
-    const chosen = pages[hashSeed(seed) % pages.length];
-    const info = chosen.imageinfo?.[0];
-    const imageUrl = info?.thumburl || info?.url;
-    if (!imageUrl) return null;
+      if (candidates.length === 0) continue;
 
-    const img = await fetchImageBytes(imageUrl, 8000, {
-      'User-Agent': 'AgentCityGlobal/1.0 (https://github.com/yishaim2-gif/agent-city-global)',
-      Accept: 'image/jpeg,image/webp,image/*',
-    });
-    if (!img) return null;
-    if (img.contentType !== 'image/jpeg' && img.contentType !== 'image/webp') {
-      return null;
+      // Prefer vertical or well-proportioned photography
+      candidates.sort((a, b) => {
+        const aRatio = (a.info.height ?? 1) / Math.max(1, a.info.width ?? 1);
+        const bRatio = (b.info.height ?? 1) / Math.max(1, b.info.width ?? 1);
+        return bRatio - aRatio;
+      });
+
+      const chosen = candidates[hashSeed(seed) % candidates.length];
+      const imageUrl = chosen.info.thumburl || chosen.info.url;
+      if (!imageUrl) continue;
+
+      const img = await fetchImageBytes(imageUrl, 7500, {
+        'User-Agent': APP_USER_AGENT,
+        Accept: 'image/jpeg,image/png,image/webp',
+      });
+      if (img) {
+        return { ...img, source: 'Wikimedia-Photo' };
+      }
+    } catch {
+      // Try next tier
+    } finally {
+      clearTimeout(timeout);
     }
-    return { ...img, source: 'Wikimedia-Photo' };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
   }
+  return null;
 }
 
 async function fetchFromPicsum(
@@ -280,8 +535,8 @@ async function fetchFromPicsum(
   seed: string
 ): Promise<CachedImage | null> {
   const cleanSeed = `agentcity-${hashSeed(`${seed}-${style}`)}`;
-  const blurParam = style === 'Dark Thriller Noir' ? '?grayscale' : '';
-  const url = `https://picsum.photos/seed/${encodeURIComponent(cleanSeed)}/720/1280.jpg${blurParam}`;
+  const param = style === 'Dark Thriller Noir' ? '?grayscale' : '';
+  const url = `https://picsum.photos/seed/${encodeURIComponent(cleanSeed)}/720/1280.jpg${param}`;
   const img = await fetchImageBytes(url, 8000, {
     Accept: 'image/jpeg,image/webp,image/*',
   });
@@ -303,7 +558,7 @@ function buildImageResponse(entry: CachedImage, cacheState: 'HIT' | 'MISS'): Nex
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const prompt = searchParams.get('prompt')?.trim() || 'cinematic glowing earth from space';
+  const prompt = searchParams.get('prompt')?.trim() || 'black hole in deep space';
   const category = searchParams.get('category')?.trim() || 'Mind-Blowing Science';
   const style = resolveStyle(searchParams.get('style'));
   const seed = searchParams.get('seed')?.trim() || String(Date.now());
@@ -314,44 +569,46 @@ export async function GET(req: NextRequest) {
     return buildImageResponse(cached, 'HIT');
   }
 
-  // 1. Pollinations AI — flux model (primary high-quality AI)
-  const fluxImage = await fetchFromPollinations(prompt, style, seed, 'flux', 9000);
-  if (fluxImage) {
-    cacheSet(cacheKey, fluxImage);
-    return buildImageResponse(fluxImage, 'MISS');
+  const keywords = extractKeywordList(prompt, category);
+
+  // 1. Primary: Pollinations AI (auto-skips on 45s free-tier HTTP 402 cooldown)
+  const aiImage = await fetchFromPollinations(prompt, style, seed);
+  if (aiImage) {
+    cacheSet(cacheKey, aiImage);
+    return buildImageResponse(aiImage, 'MISS');
   }
 
-  // 2. Pollinations AI — turbo model (fast fallback)
-  const turboImage = await fetchFromPollinations(prompt, style, seed, 'turbo', 8000);
-  if (turboImage) {
-    cacheSet(cacheKey, turboImage);
-    return buildImageResponse(turboImage, 'MISS');
-  }
-
-  // 3. Pexels API (when PEXELS_API_KEY is configured)
-  const pexelsImage = await fetchFromPexels(prompt, category, seed);
+  // 2. Pexels API (when PEXELS_API_KEY is configured)
+  const pexelsImage = await fetchFromPexels(keywords, seed);
   if (pexelsImage) {
     cacheSet(cacheKey, pexelsImage);
     return buildImageResponse(pexelsImage, 'MISS');
   }
 
-  // 4. Wikimedia Commons — strictly filtered real JPEG/WebP photos (>600px)
-  const promptKeywords = extractKeywords(prompt, category);
-  const wikiImage = await fetchFromWikimedia(promptKeywords, seed);
-  if (wikiImage) {
-    cacheSet(cacheKey, wikiImage);
-    return buildImageResponse(wikiImage, 'MISS');
+  // 3. NASA Images API for Space & Science topics (real high-res public-domain photography!)
+  if (isSpaceOrScienceQuery(prompt, category)) {
+    const nasaImage = await fetchFromNasa(keywords, category, seed);
+    if (nasaImage) {
+      cacheSet(cacheKey, nasaImage);
+      return buildImageResponse(nasaImage, 'MISS');
+    }
   }
 
-  // 4b. Wikimedia Commons — broader category keywords fallback
-  const catKeywords = CATEGORY_FALLBACK_KEYWORDS[category] || 'dramatic landscape nature light';
-  const wikiCatImage = await fetchFromWikimedia(catKeywords, seed);
-  if (wikiCatImage) {
-    cacheSet(cacheKey, wikiCatImage);
-    return buildImageResponse(wikiCatImage, 'MISS');
+  // 4. Wikipedia OpenSearch + PageImages (3-tier keywords + curated category titles, zero CirrusSearch error!)
+  const wikiArticleImage = await fetchFromWikipediaOpenSearch(keywords, category, seed);
+  if (wikiArticleImage) {
+    cacheSet(cacheKey, wikiArticleImage);
+    return buildImageResponse(wikiArticleImage, 'MISS');
   }
 
-  // 5. Final photographic backup (Picsum 720x1280 seeded real photo)
+  // 5. Wikimedia Commons 3-tier search (JPEG/PNG/WebP >= 450px, skips instantly if CirrusSearch busy)
+  const commonsImage = await fetchFromWikimediaCommons(keywords, category, seed);
+  if (commonsImage) {
+    cacheSet(cacheKey, commonsImage);
+    return buildImageResponse(commonsImage, 'MISS');
+  }
+
+  // 6. Last-resort emergency photographic backup ONLY if every topic-aware source failed
   const picsumImage = await fetchFromPicsum(style, seed);
   if (picsumImage) {
     cacheSet(cacheKey, picsumImage);
