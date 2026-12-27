@@ -15,6 +15,7 @@ export interface ShortScriptSceneOutput {
   label: string;
   text: string;
   visualPrompt: string;
+  imageSearchQuery: string;
   durationSec: number;
   iconType: 'lightning' | 'radar' | 'prism' | 'loop';
 }
@@ -32,9 +33,36 @@ export interface ShortScriptResponse {
   };
 }
 
+function getCategorySearchQueries(category: string): [string, string, string, string, string] {
+  const c = category.toLowerCase();
+  if (c.includes('space')) {
+    return ['black hole space', 'spiral galaxy nebula', 'astronaut space earth', 'night sky telescope', 'planet horizon orbit'];
+  }
+  if (c.includes('psychology')) {
+    return ['open doorway hallway', 'human eye macro', 'city night crowd', 'dark bedroom window', 'mirror reflection face'];
+  }
+  if (c.includes('history')) {
+    return ['egypt pyramid sunset', 'roman colosseum dusk', 'ancient marble columns', 'historic museum hall', 'desert canyon ruins'];
+  }
+  if (c.includes('ai') || c.includes('tech')) {
+    return ['server room blue', 'microchip circuit macro', 'humanoid robot studio', 'neon coding desk', 'fiber optic light'];
+  }
+  if (c.includes('stoic')) {
+    return ['marble statue dramatic', 'misty mountain peak', 'pantheon dome light', 'calm ocean cliff', 'quiet library lamp'];
+  }
+  if (c.includes('body')) {
+    return ['human eye iris', 'runner sunrise track', 'blue laboratory light', 'clear water splash', 'sunlight hand macro'];
+  }
+  if (c.includes('billionaire') || c.includes('finance')) {
+    return ['manhattan skyline night', 'modern glass office', 'luxury wristwatch macro', 'open notebook coffee', 'jet runway sunset'];
+  }
+  return ['water splash studio', 'lightning night sky', 'crystal mineral macro', 'laboratory glass beaker', 'aurora borealis sky'];
+}
+
 function buildLocalFallback(topic: string, category: string): ShortScriptResponse {
   const cleanTopic = topic.trim() || 'Why your brain skips words';
   const catTag = `#${category.replace(/[^a-zA-Z0-9]/g, '') || 'Facts'}`;
+  const searchQueries = getCategorySearchQueries(category);
 
   const hooks: ShortScriptHookOption[] = [
     {
@@ -57,6 +85,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       label: '⚡ HOOK (2.5s)',
       text: hooks[0].text,
       visualPrompt: `dramatic macro opening shot illustrating ${cleanTopic}, intense volumetric light rays, deep contrast atmosphere, hyper-realistic photography, no text`,
+      imageSearchQuery: searchQueries[0],
       durationSec: 2.8,
       iconType: 'lightning',
     },
@@ -65,6 +94,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       label: '🔍 FACT 1 · INTERRUPT',
       text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
       visualPrompt: `cinematic close-up of ${cleanTopic} in moody ${category} environment, glowing depth of field, ultra detailed particles, no text`,
+      imageSearchQuery: searchQueries[1],
       durationSec: 5.8,
       iconType: 'radar',
     },
@@ -73,6 +103,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       label: '🔄 FACT 2 · PATTERN SHIFT',
       text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
       visualPrompt: `dramatic laboratory perspective of ${cleanTopic}, crisp rim lighting, prism reflections, realistic documentary photography, no text`,
+      imageSearchQuery: searchQueries[2],
       durationSec: 6.2,
       iconType: 'prism',
     },
@@ -81,6 +112,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       label: '🤯 FACT 3 · THE TWIST',
       text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
       visualPrompt: `epic wide cinematic reveal of ${cleanTopic} suspended in atmospheric light, breathtaking scale, sharp focus, photorealistic, no text`,
+      imageSearchQuery: searchQueries[3],
       durationSec: 6.5,
       iconType: 'lightning',
     },
@@ -89,6 +121,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       label: '🔁 LOOP & CTA',
       text: `Comment what surprised you most, hit follow, and replay to see why—`,
       visualPrompt: `mesmerizing symmetrical abstract finale echoing ${cleanTopic}, glowing energy halo, dark slate backdrop, minimal cinematic art, no text`,
+      imageSearchQuery: searchQueries[4],
       durationSec: 4.4,
       iconType: 'loop',
     },
@@ -242,6 +275,7 @@ Return ONLY valid JSON with this exact schema:
       'loop',
     ];
 
+    const searchQueries = getCategorySearchQueries(category);
     const normalizedScenes: ShortScriptSceneOutput[] = parsed.scenes
       .slice(0, 5)
       .map((s, idx) => {
@@ -260,6 +294,10 @@ Return ONLY valid JSON with this exact schema:
           typeof s?.visualPrompt === 'string' && s.visualPrompt.trim().length > 6
             ? s.visualPrompt.trim()
             : `cinematic visual illustrating ${topic}, scene ${idx + 1}, dramatic lighting, photorealistic, no text`;
+        const imageSearchQuery =
+          typeof s?.imageSearchQuery === 'string' && s.imageSearchQuery.trim().length >= 3
+            ? s.imageSearchQuery.trim()
+            : searchQueries[idx % searchQueries.length];
 
         return {
           sceneNumber: idx + 1,
@@ -269,6 +307,7 @@ Return ONLY valid JSON with this exact schema:
               : `PART ${idx + 1}`,
           text: text || `Key insight number ${idx + 1} about ${topic}.`,
           visualPrompt,
+          imageSearchQuery,
           durationSec: dur,
           iconType,
         };

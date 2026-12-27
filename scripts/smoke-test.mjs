@@ -57,13 +57,17 @@ async function runApiChecks() {
         Array.isArray(json.scenes) &&
         json.scenes.length === 5 &&
         json.scenes.every(
-          (s) => typeof s.visualPrompt === 'string' && s.visualPrompt.trim().length >= 8
+          (s) =>
+            typeof s.visualPrompt === 'string' &&
+            s.visualPrompt.trim().length >= 8 &&
+            typeof s.imageSearchQuery === 'string' &&
+            s.imageSearchQuery.trim().length >= 3
         );
       const hooksOk = Array.isArray(json.hooks) && json.hooks.length === 3;
       if (scenesOk && hooksOk) {
         pass(
           'POST /api/short-script',
-          `HTTP 200 | mode=${json.mode} | 5 scenes + visualPrompt | 3 hooks`
+          `HTTP 200 | mode=${json.mode} | 5 scenes + visualPrompt + imageSearchQuery | 3 hooks`
         );
       } else {
         fail(
@@ -76,7 +80,7 @@ async function runApiChecks() {
     fail('POST /api/short-script', err instanceof Error ? err.message : String(err));
   }
 
-  // 2. GET /api/scene-image
+  // 2. GET /api/scene-image (Space)
   try {
     const url = `${BASE_URL}/api/scene-image?prompt=${encodeURIComponent(
       'black hole deep space'
@@ -90,17 +94,55 @@ async function runApiChecks() {
     const isImage = ct === 'image/jpeg' || ct === 'image/webp' || ct === 'image/png';
     if (res.status === 200 && isImage && buf.length > 8192 && src.length > 0) {
       pass(
-        'GET /api/scene-image',
+        'GET /api/scene-image (Space)',
         `HTTP 200 | ${ct} | ${buf.length} bytes | X-Image-Source=${src}`
       );
     } else {
       fail(
-        'GET /api/scene-image',
+        'GET /api/scene-image (Space)',
         `HTTP ${res.status} | ct=${ct} | bytes=${buf.length} | X-Image-Source=${src}`
       );
     }
   } catch (err) {
-    fail('GET /api/scene-image', err instanceof Error ? err.message : String(err));
+    fail('GET /api/scene-image (Space)', err instanceof Error ? err.message : String(err));
+  }
+
+  // 2b. GET /api/scene-image (Psychology with imageSearchQuery='open doorway hallway')
+  try {
+    const url = `${BASE_URL}/api/scene-image?prompt=${encodeURIComponent(
+      'open doorway hallway warm cinematic lighting color photo'
+    )}&searchQuery=${encodeURIComponent('open doorway hallway')}&category=${encodeURIComponent(
+      'Psychology Facts'
+    )}&style=${encodeURIComponent('Cinematic Realism')}&seed=smoke-suite-doorway`;
+    const res = await fetch(url);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const ct = (res.headers.get('content-type') || '').split(';')[0].trim();
+    const src = res.headers.get('x-image-source') || '';
+    const srcLower = src.toLowerCase();
+    const isImage = ct === 'image/jpeg' || ct === 'image/webp' || ct === 'image/png';
+    const isBrokenOrBw =
+      !src ||
+      srcLower.includes('broken') ||
+      srcLower.includes('gradient') ||
+      srcLower.includes('placeholder') ||
+      srcLower.includes('grayscale') ||
+      srcLower.includes('bw');
+    if (res.status === 200 && isImage && buf.length > 8192 && !isBrokenOrBw) {
+      pass(
+        'GET /api/scene-image (Psychology doorway)',
+        `HTTP 200 | ${ct} | ${buf.length} bytes | X-Image-Source=${src}`
+      );
+    } else {
+      fail(
+        'GET /api/scene-image (Psychology doorway)',
+        `HTTP ${res.status} | ct=${ct} | bytes=${buf.length} | X-Image-Source=${src}`
+      );
+    }
+  } catch (err) {
+    fail(
+      'GET /api/scene-image (Psychology doorway)',
+      err instanceof Error ? err.message : String(err)
+    );
   }
 
   // 3. GET /api/scene-image-options
