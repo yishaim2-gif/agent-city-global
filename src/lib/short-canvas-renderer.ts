@@ -532,6 +532,19 @@ function drawCaptions(
   const anchorY = CANVAS_H * 0.62;
   const startY = anchorY - blockHeight / 2 + lineHeight / 2;
 
+  // Dynamic soft gradient scrim behind caption block for razor-sharp contrast over bright images
+  ctx.save();
+  const scrimTop = startY - lineHeight * 1.15;
+  const scrimBottom = startY + blockHeight + lineHeight * 0.7;
+  const captionScrim = ctx.createLinearGradient(0, scrimTop, 0, scrimBottom);
+  captionScrim.addColorStop(0, 'rgba(2, 6, 23, 0)');
+  captionScrim.addColorStop(0.28, 'rgba(2, 6, 23, 0.56)');
+  captionScrim.addColorStop(0.72, 'rgba(2, 6, 23, 0.58)');
+  captionScrim.addColorStop(1, 'rgba(2, 6, 23, 0)');
+  ctx.fillStyle = captionScrim;
+  ctx.fillRect(0, scrimTop, CANVAS_W, scrimBottom - scrimTop);
+  ctx.restore();
+
   // Minimal Glass frosted backdrop behind entire caption block
   if (style === 'minimal') {
     const padX = 44;
@@ -967,11 +980,34 @@ export function drawShortFrame(
   // 3. Cinematic radial vignette
   drawCinematicVignette(ctx);
 
-  // 4. Thin top progress bar
+  // 3.5 Subtle animated Film Grain texture so photos feel alive & cinematic
+  drawSubtleFilmGrain(ctx, timeSec);
+
+  // 4. Glowing top progress bar tuned to scene/category accent color
+  const barX = 54;
+  const barY = 48;
+  const barW = CANVAS_W - 108;
+  const barH = 9;
+  const filledW = Math.max(0, Math.min(barW, barW * progress));
+  ctx.save();
   ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(54, 48, CANVAS_W - 108, 8);
-  ctx.fillStyle = scene.accentHex;
-  ctx.fillRect(54, 48, (CANVAS_W - 108) * progress, 8);
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, barH / 2);
+  ctx.fill();
+  if (filledW > 2) {
+    ctx.shadowColor = scene.accentHex;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = scene.accentHex;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, filledW, barH, barH / 2);
+    ctx.fill();
+    // Crisp glowing leading dot
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(barX + filledW, barY + barH / 2, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 
   // 5. Sleek top scene badge with brief highlight pulse on scene change
   const badgeHighlight = scene.sceneNumber > 1 && sceneTime < 0.35;
@@ -1006,6 +1042,11 @@ export function drawShortFrame(
   // 6. Optional refined Channel Watermark in top-left safe zone
   drawChannelWatermark(ctx, media?.channelWatermark);
 
+  // 6.5 Animated scroll-stopping Hook Card during the opening 2.2 seconds
+  if (timeSec >= 0 && timeSec < 2.2) {
+    drawAnimatedHookCard(ctx, short, timeSec);
+  }
+
   // 7. Viral styled captions in YouTube Shorts safe zone
   drawCaptions(ctx, short, scene, timeSec, captionStyle);
 
@@ -1028,6 +1069,137 @@ export function drawShortFrame(
     ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   }
+}
+
+let cachedGrainCanvas: HTMLCanvasElement | null = null;
+
+function getGrainCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedGrainCanvas) return cachedGrainCanvas;
+  const size = 128;
+  const off = document.createElement('canvas');
+  off.width = size;
+  off.height = size;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+  const img = octx.createImageData(size, size);
+  const data = img.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const v = Math.floor(Math.random() * 255);
+    data[i] = v;
+    data[i + 1] = v;
+    data[i + 2] = v;
+    data[i + 3] = 28; // ultra-fine subtle noise
+  }
+  octx.putImageData(img, 0, 0);
+  cachedGrainCanvas = off;
+  return off;
+}
+
+function drawSubtleFilmGrain(ctx: CanvasRenderingContext2D, timeSec: number) {
+  const grain = getGrainCanvas();
+  if (!grain) return;
+  const pat = ctx.createPattern(grain, 'repeat');
+  if (!pat) return;
+  const frameTick = Math.floor(timeSec * 24);
+  const shiftX = (frameTick * 37) % 128;
+  const shiftY = (frameTick * 53) % 128;
+  ctx.save();
+  ctx.globalAlpha = 0.22;
+  ctx.translate(-shiftX, -shiftY);
+  ctx.fillStyle = pat;
+  ctx.fillRect(shiftX, shiftY, CANVAS_W, CANVAS_H);
+  ctx.restore();
+}
+
+function drawAnimatedHookCard(
+  ctx: CanvasRenderingContext2D,
+  short: OneClickShortData,
+  timeSec: number
+) {
+  // 180ms bouncy ease-out-back pop-in, smooth fade-out in final 280ms (1.92s -> 2.2s)
+  const enterT = Math.min(1, Math.max(0, timeSec / 0.18));
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const enterScale = 0.78 + 0.22 * (1 + c3 * Math.pow(enterT - 1, 3) + c1 * Math.pow(enterT - 1, 2));
+  const exitAlpha = timeSec > 1.92 ? Math.max(0, 1 - (timeSec - 1.92) / 0.28) : 1;
+  const alpha = Math.min(enterT * 1.4, 1) * exitAlpha;
+  if (alpha <= 0.01) return;
+
+  const hookText = (short.hookEnglish || short.scenes[0]?.text || short.topic).trim();
+  const cardW = CANVAS_W - 140;
+  const centerX = CANVAS_W / 2;
+  const centerY = CANVAS_H * 0.27;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(centerX, centerY);
+  ctx.scale(enterScale, enterScale);
+
+  // Measure wrapped Hook headline (max 3 lines)
+  ctx.font = '900 44px Inter, system-ui, sans-serif';
+  const maxTextW = cardW - 76;
+  const words = hookText.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const w of words) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (ctx.measureText(candidate).width > maxTextW && line) {
+      lines.push(line);
+      line = w;
+      if (lines.length === 2) break;
+    } else {
+      line = candidate;
+    }
+  }
+  if (line && lines.length < 3) lines.push(line);
+
+  const lineH = 54;
+  const cardH = Math.max(150, lines.length * lineH + 92);
+
+  // Dark crisp elevated card
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 32;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.84)';
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 32);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Bold red-gold alert tag on top border of Hook Card
+  const tagText = `🔥 ${short.category.toUpperCase()}`;
+  ctx.font = '800 24px Inter, system-ui, sans-serif';
+  const tagW = Math.min(cardW - 80, ctx.measureText(tagText).width + 54);
+  const tagGrad = ctx.createLinearGradient(-tagW / 2, -cardH / 2 - 22, tagW / 2, -cardH / 2 + 22);
+  tagGrad.addColorStop(0, '#ef4444');
+  tagGrad.addColorStop(1, '#f59e0b');
+  ctx.fillStyle = tagGrad;
+  ctx.beginPath();
+  ctx.roundRect(-tagW / 2, -cardH / 2 - 24, tagW, 48, 24);
+  ctx.fill();
+
+  ctx.fillStyle = '#020617';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(tagText, 0, -cardH / 2);
+
+  // Crisp Hook text lines
+  ctx.font = '900 44px Inter, system-ui, sans-serif';
+  ctx.fillStyle = '#fef08a';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#000000';
+  const startY = -((lines.length - 1) * lineH) / 2 + 12;
+  lines.forEach((ln, idx) => {
+    const y = startY + idx * lineH;
+    ctx.strokeText(ln, 0, y);
+    ctx.fillText(ln, 0, y);
+  });
+
+  ctx.restore();
 }
 
 export function drawThumbnailFrame(

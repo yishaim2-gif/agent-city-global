@@ -413,12 +413,18 @@ export async function startStudioAudioMix(params: {
   const startAt = audioContext.currentTime + 0.03;
   const noiseBuffer = createNoiseBuffer(audioContext, 0.55);
 
-  // Master limiter/compressor so voice, music, and SFX never clip
+  // Master compressor + gentle makeup gain for balanced, loud, click-free mobile playback
   const compressor = audioContext.createDynamicsCompressor();
-  compressor.threshold.setValueAtTime(-10, startAt);
-  compressor.knee.setValueAtTime(18, startAt);
-  compressor.ratio.setValueAtTime(4, startAt);
-  compressor.connect(target);
+  compressor.threshold.setValueAtTime(-14, startAt);
+  compressor.knee.setValueAtTime(24, startAt);
+  compressor.ratio.setValueAtTime(3.5, startAt);
+  compressor.attack.setValueAtTime(0.005, startAt);
+  compressor.release.setValueAtTime(0.16, startAt);
+
+  const masterOut = audioContext.createGain();
+  masterOut.gain.setValueAtTime(1.12, startAt);
+  compressor.connect(masterOut);
+  masterOut.connect(target);
 
   // Real-time AnalyserNode for dynamic Canvas waveform visualizer
   const analyser = audioContext.createAnalyser();
@@ -436,6 +442,7 @@ export async function startStudioAudioMix(params: {
   voiceGain.connect(analyser);
 
   const sceneDuckWindows: Array<{ start: number; end: number }> = [];
+  const MICRO_FADE_SEC = 0.025; // 25ms micro fade-in/out eliminates clicks & pops
 
   if (sceneAudioBuffers && sceneAudioBuffers.some((b) => b && b.byteLength > 0)) {
     let cursor = 0;
@@ -452,23 +459,41 @@ export async function startStudioAudioMix(params: {
           const src = audioContext.createBufferSource();
           src.buffer = decoded;
           src.playbackRate.setValueAtTime(config.speed, startAt);
-          src.connect(voiceGain);
+
+          const clipGain = audioContext.createGain();
+          src.connect(clipGain);
+          clipGain.connect(voiceGain);
 
           if (sceneStart >= offsetSec) {
             const when = startAt + (sceneStart - offsetSec);
+            const clipEnd = when + realPlayedDur;
+            const fade = Math.min(MICRO_FADE_SEC, realPlayedDur * 0.25);
+            clipGain.gain.setValueAtTime(0.0001, when);
+            clipGain.gain.linearRampToValueAtTime(1, when + fade);
+            clipGain.gain.setValueAtTime(1, Math.max(when + fade, clipEnd - fade));
+            clipGain.gain.linearRampToValueAtTime(0.0001, clipEnd);
+
             src.start(when, 0);
             sceneDuckWindows.push({
               start: when,
-              end: when + realPlayedDur,
+              end: clipEnd,
             });
           } else {
             const skipInScene = offsetSec - sceneStart;
             const bufOffset = skipInScene * config.speed;
             if (bufOffset >= 0 && bufOffset < decoded.duration - 0.02) {
+              const remainDur = Math.max(0.05, realPlayedDur - skipInScene);
+              const clipEnd = startAt + remainDur;
+              const fade = Math.min(MICRO_FADE_SEC, remainDur * 0.25);
+              clipGain.gain.setValueAtTime(0.0001, startAt);
+              clipGain.gain.linearRampToValueAtTime(1, startAt + fade);
+              clipGain.gain.setValueAtTime(1, Math.max(startAt + fade, clipEnd - fade));
+              clipGain.gain.linearRampToValueAtTime(0.0001, clipEnd);
+
               src.start(startAt, bufOffset);
               sceneDuckWindows.push({
                 start: startAt,
-                end: startAt + Math.max(0.05, realPlayedDur - skipInScene),
+                end: clipEnd,
               });
             }
           }
