@@ -383,17 +383,27 @@ function applyAutoDucking(
  */
 export async function startStudioAudioMix(params: {
   recordToStream?: boolean;
+  externalAudioContext?: AudioContext | null;
   totalDurationSec: number;
   scenes: ShortScene[];
   voiceArrayBuffer: ArrayBuffer | null;
+  sceneAudioBuffers?: Array<ArrayBuffer | null>;
   config: AudioMixConfig;
   offsetSec?: number;
 }): Promise<ActiveMixSession> {
-  const { recordToStream = false, totalDurationSec, scenes, voiceArrayBuffer, config } = params;
+  const {
+    recordToStream = false,
+    externalAudioContext = null,
+    totalDurationSec,
+    scenes,
+    voiceArrayBuffer,
+    sceneAudioBuffers,
+    config,
+  } = params;
   const offsetSec = Math.max(0, params.offsetSec ?? 0);
   const remainingDuration = Math.max(0.2, totalDurationSec - offsetSec);
 
-  const audioContext = new AudioContext();
+  const audioContext = externalAudioContext ?? new AudioContext();
   if (audioContext.state === 'suspended') {
     await audioContext.resume().catch(() => {});
   }
@@ -416,17 +426,64 @@ export async function startStudioAudioMix(params: {
   analyser.smoothingTimeConstant = 0.78;
   analyser.connect(compressor);
 
-  // 1. Decode & schedule real English voiceover at chosen playback speed
+  // 1. Decode & schedule real English voiceover (per-scene exact sync OR legacy single buffer)
   let decodedVoice: AudioBuffer | null = null;
-  let voiceSource: AudioBufferSourceNode | null = null;
-  if (voiceArrayBuffer && voiceArrayBuffer.byteLength > 0) {
+  const voiceSources: AudioBufferSourceNode[] = [];
+  let hasAnyVoice = false;
+
+  const voiceGain = audioContext.createGain();
+  voiceGain.gain.setValueAtTime(config.voiceVolume, startAt);
+  voiceGain.connect(analyser);
+
+  const sceneDuckWindows: Array<{ start: number; end: number }> = [];
+
+  if (sceneAudioBuffers && sceneAudioBuffers.some((b) => b && b.byteLength > 0)) {
+    let cursor = 0;
+    for (let i = 0; i < scenes.length; i += 1) {
+      const rawBuf = sceneAudioBuffers[i];
+      const sceneDur = scenes[i].durationSec;
+      const sceneStart = cursor;
+      const sceneEnd = cursor + sceneDur;
+
+      if (rawBuf && rawBuf.byteLength > 0 && sceneEnd > offsetSec) {
+        try {
+          const decoded = await audioContext.decodeAudioData(rawBuf.slice(0));
+          const realPlayedDur = decoded.duration / config.speed;
+          const src = audioContext.createBufferSource();
+          src.buffer = decoded;
+          src.playbackRate.setValueAtTime(config.speed, startAt);
+          src.connect(voiceGain);
+
+          if (sceneStart >= offsetSec) {
+            const when = startAt + (sceneStart - offsetSec);
+            src.start(when, 0);
+            sceneDuckWindows.push({
+              start: when,
+              end: when + realPlayedDur,
+            });
+          } else {
+            const skipInScene = offsetSec - sceneStart;
+            const bufOffset = skipInScene * config.speed;
+            if (bufOffset >= 0 && bufOffset < decoded.duration - 0.02) {
+              src.start(startAt, bufOffset);
+              sceneDuckWindows.push({
+                start: startAt,
+                end: startAt + Math.max(0.05, realPlayedDur - skipInScene),
+              });
+            }
+          }
+          voiceSources.push(src);
+          hasAnyVoice = true;
+        } catch {
+          // Skip malformed scene buffer safely
+        }
+      }
+      cursor = sceneEnd;
+    }
+  } else if (voiceArrayBuffer && voiceArrayBuffer.byteLength > 0) {
     try {
       decodedVoice = await audioContext.decodeAudioData(voiceArrayBuffer.slice(0));
-      const voiceGain = audioContext.createGain();
-      voiceGain.gain.setValueAtTime(config.voiceVolume, startAt);
-      voiceGain.connect(analyser);
-
-      voiceSource = audioContext.createBufferSource();
+      const voiceSource = audioContext.createBufferSource();
       voiceSource.buffer = decodedVoice;
       voiceSource.playbackRate.setValueAtTime(config.speed, startAt);
       voiceSource.connect(voiceGain);
@@ -435,6 +492,8 @@ export async function startStudioAudioMix(params: {
       if (bufferOffset >= 0 && bufferOffset < decodedVoice.duration) {
         voiceSource.start(startAt, bufferOffset);
       }
+      voiceSources.push(voiceSource);
+      hasAnyVoice = true;
     } catch {
       decodedVoice = null;
     }
@@ -443,19 +502,30 @@ export async function startStudioAudioMix(params: {
   // 2. Schedule synthesized royalty-free music bed with Automatic Audio Ducking
   const musicGain = audioContext.createGain();
   const baseMusicLevel = Math.max(0, Math.min(0.65, config.musicVolume * 0.45));
-  musicGain.connect(decodedVoice ? compressor : analyser);
+  musicGain.connect(hasAnyVoice ? compressor : analyser);
 
   if (config.mood !== 'voice_only' && baseMusicLevel > 0.001) {
-    applyAutoDucking(
-      audioContext,
-      musicGain,
-      startAt,
-      remainingDuration,
-      baseMusicLevel,
-      decodedVoice,
-      config.speed,
-      offsetSec
-    );
+    if (sceneDuckWindows.length > 0) {
+      const unducked = Math.max(0.0001, baseMusicLevel);
+      const ducked = Math.max(0.0001, baseMusicLevel * 0.24);
+      musicGain.gain.setValueAtTime(unducked, startAt);
+      for (const win of sceneDuckWindows) {
+        musicGain.gain.setTargetAtTime(ducked, Math.max(startAt, win.start - 0.04), 0.05);
+        musicGain.gain.setTargetAtTime(unducked, Math.max(startAt, win.end - 0.02), 0.14);
+      }
+    } else {
+      applyAutoDucking(
+        audioContext,
+        musicGain,
+        startAt,
+        remainingDuration,
+        baseMusicLevel,
+        decodedVoice,
+        config.speed,
+        offsetSec
+      );
+    }
+
     scheduleMusicBed(
       audioContext,
       musicGain,
@@ -486,10 +556,12 @@ export async function startStudioAudioMix(params: {
   }
 
   const stop = () => {
-    try {
-      voiceSource?.stop();
-    } catch {
-      // Already stopped
+    for (const src of voiceSources) {
+      try {
+        src.stop();
+      } catch {
+        // Already stopped
+      }
     }
     if (audioContext.state !== 'closed') {
       void audioContext.close().catch(() => {});

@@ -202,6 +202,9 @@ export function OneClickShortStudio() {
   const [exportEtaSec, setExportEtaSec] = useState<number | null>(null);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [lastExportMeta, setLastExportMeta] = useState<ExportMeta | null>(null);
+  const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
+  const [regeneratingScenes, setRegeneratingScenes] = useState<Record<number, boolean>>({});
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const visualStateRef = useRef<SceneVisualState>(createSceneVisualState());
@@ -209,6 +212,7 @@ export function OneClickShortStudio() {
   const playStartRef = useRef<number>(0);
 
   const ttsArrayBufferRef = useRef<ArrayBuffer | null>(null);
+  const sceneTtsBuffersRef = useRef<Array<ArrayBuffer | null>>([]);
   const activeMixRef = useRef<ActiveMixSession | null>(null);
   const globalFileInputRef = useRef<HTMLInputElement | null>(null);
   const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
@@ -220,6 +224,7 @@ export function OneClickShortStudio() {
   const exportMixRef = useRef<ActiveMixSession | null>(null);
   const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const testAudioUrlRef = useRef<string | null>(null);
+  const exportedVideoUrlRef = useRef<string | null>(null);
   const globalBgUrlRef = useRef<string | null>(null);
   const sceneBgUrlsRef = useRef<Record<number, string>>({});
 
@@ -231,6 +236,10 @@ export function OneClickShortStudio() {
     sceneBgUrlsRef.current = sceneBgUrls;
   }, [sceneBgUrls]);
 
+  useEffect(() => {
+    exportedVideoUrlRef.current = exportedVideoUrl;
+  }, [exportedVideoUrl]);
+
   // Revoke all lingering Blob URLs on unmount to prevent memory leaks
   useEffect(() => {
     return () => {
@@ -239,6 +248,7 @@ export function OneClickShortStudio() {
         if (u) URL.revokeObjectURL(u);
       });
       if (testAudioUrlRef.current) URL.revokeObjectURL(testAudioUrlRef.current);
+      if (exportedVideoUrlRef.current) URL.revokeObjectURL(exportedVideoUrlRef.current);
       if (testAudioRef.current) {
         testAudioRef.current.pause();
         testAudioRef.current = null;
@@ -339,15 +349,6 @@ export function OneClickShortStudio() {
     [shortData.totalDurationSec, narrationSpeed]
   );
 
-  const scaledScenes = useMemo(
-    () =>
-      shortData.scenes.map((s) => ({
-        ...s,
-        durationSec: s.durationSec / narrationSpeed,
-      })),
-    [shortData.scenes, narrationSpeed]
-  );
-
   const retention = useMemo(
     () => analyzeRetentionScore(shortData, narrationSpeed),
     [shortData, narrationSpeed]
@@ -368,44 +369,206 @@ export function OneClickShortStudio() {
     }
   }, []);
 
+  const fetchSingleSceneImage = useCallback(
+    async (
+      scene: ShortScene,
+      category: ViralCategory,
+      seed?: string
+    ): Promise<boolean> => {
+      const prompt = scene.visualPrompt?.trim() || `${scene.text}, cinematic photo, no text`;
+      const effectiveSeed = seed ?? `${Date.now()}-${scene.sceneNumber}`;
+      try {
+        const res = await fetch(
+          `/api/scene-image?prompt=${encodeURIComponent(prompt)}&category=${encodeURIComponent(
+            category
+          )}&seed=${encodeURIComponent(effectiveSeed)}`
+        );
+        if (!res.ok) return false;
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/') || blob.size < 4000) return false;
+
+        const url = URL.createObjectURL(blob);
+        const loaded = await new Promise<HTMLImageElement | null>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            resolve(null);
+          };
+          img.src = url;
+        });
+
+        if (!loaded) return false;
+
+        setSceneBgUrls((prev) => {
+          if (prev[scene.sceneNumber]) URL.revokeObjectURL(prev[scene.sceneNumber]);
+          return { ...prev, [scene.sceneNumber]: url };
+        });
+        setSceneBgImages((prev) => ({ ...prev, [scene.sceneNumber]: loaded }));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
+  const fetchAllSceneImages = useCallback(
+    async (data: OneClickShortData) => {
+      const total = data.scenes.length;
+      if (total === 0) return;
+      let done = 0;
+      setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total}...`);
+      const batchSeed = String(Date.now());
+
+      await Promise.all(
+        data.scenes.map(async (scene) => {
+          await fetchSingleSceneImage(scene, data.category, `${batchSeed}-${scene.sceneNumber}`);
+          done += 1;
+          setImageLoadStatus(`טוען תמונות לסצנות ${done} מתוך ${total}...`);
+        })
+      );
+
+      setImageLoadStatus(`כל ${total} התמונות מוכנות (9:16 + Ken Burns)`);
+    },
+    [fetchSingleSceneImage]
+  );
+
+  const handleRegenerateSceneImage = useCallback(
+    async (sceneNumber: number) => {
+      const scene = shortData.scenes.find((s) => s.sceneNumber === sceneNumber);
+      if (!scene) return;
+      setRegeneratingScenes((prev) => ({ ...prev, [sceneNumber]: true }));
+      const ok = await fetchSingleSceneImage(
+        scene,
+        shortData.category,
+        `${Date.now()}-${Math.floor(Math.random() * 99999)}`
+      );
+      setRegeneratingScenes((prev) => ({ ...prev, [sceneNumber]: false }));
+      if (ok) {
+        setImageLoadStatus(`תמונת סצנה ${sceneNumber} הוחלפה בהצלחה`);
+      } else {
+        setImageLoadStatus(`לא ניתן להחליף את תמונת סצנה ${sceneNumber} כרגע`);
+      }
+    },
+    [fetchSingleSceneImage, shortData.category, shortData.scenes]
+  );
+
   const fetchTtsBuffer = useCallback(
     async (text: string, voiceId: VoiceId): Promise<ArrayBuffer | null> => {
       try {
-        setTtsStatus('מפיק קריינות אנגלית טבעית...');
         const res = await fetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text, voice: voiceId }),
         });
-        if (!res.ok) {
-          setTtsStatus(null);
-          return null;
-        }
-        const buf = await res.arrayBuffer();
-        ttsArrayBufferRef.current = buf;
-        setTtsStatus('קריינות אנגלית מוכנה להטמעה');
-        return buf;
+        if (!res.ok) return null;
+        return await res.arrayBuffer();
       } catch {
-        setTtsStatus(null);
         return null;
       }
     },
     []
   );
 
+  /**
+   * Generates TTS per scene in parallel, decodes every AudioBuffer to measure real length,
+   * and recalculates each scene's duration to (realAudioDuration + 0.25s breathing room at speed).
+   */
+  const synthesizeAllScenesTts = useCallback(
+    async (
+      data: OneClickShortData,
+      voiceId: VoiceId,
+      speed: NarrationSpeed
+    ): Promise<{ syncedData: OneClickShortData; buffers: Array<ArrayBuffer | null> }> => {
+      setTtsStatus(`מפיק קריינות מסונכרנת ל-${data.scenes.length} סצנות...`);
+
+      const buffers = await Promise.all(
+        data.scenes.map((scene) => fetchTtsBuffer(scene.text, voiceId))
+      );
+
+      let decodeCtx: AudioContext | null = null;
+      const measuredDurations: number[] = [];
+
+      try {
+        decodeCtx = new AudioContext();
+        for (let i = 0; i < data.scenes.length; i += 1) {
+          const buf = buffers[i];
+          if (buf && buf.byteLength > 0) {
+            try {
+              const decoded = await decodeCtx.decodeAudioData(buf.slice(0));
+              // Store base duration so that (base / speed) === (decoded.duration / speed) + 0.25
+              measuredDurations.push(
+                Number((decoded.duration + 0.25 * speed).toFixed(2))
+              );
+              continue;
+            } catch {
+              // Fall back to existing scene duration
+            }
+          }
+          measuredDurations.push(data.scenes[i].durationSec);
+        }
+      } catch {
+        data.scenes.forEach((s) => measuredDurations.push(s.durationSec));
+      } finally {
+        if (decodeCtx && decodeCtx.state !== 'closed') {
+          void decodeCtx.close().catch(() => {});
+        }
+      }
+
+      sceneTtsBuffersRef.current = buffers;
+      const hasAnyAudio = buffers.some((b) => b && b.byteLength > 0);
+      ttsArrayBufferRef.current = hasAnyAudio ? (buffers.find(Boolean) ?? null) : null;
+
+      const updatedScenes = data.scenes.map((scene, idx) => ({
+        ...scene,
+        durationSec: Math.max(1.5, measuredDurations[idx] ?? scene.durationSec),
+      }));
+      const syncedData = recalculateShortData(data, updatedScenes);
+
+      setTtsStatus(
+        hasAnyAudio
+          ? `סנכרון הושלם! ${buffers.filter(Boolean).length}/${data.scenes.length} סצנות עם קריינות`
+          : 'קריינות שרת לא זמינה — משתמש בתזמון אוטומטי'
+      );
+
+      return { syncedData, buffers };
+    },
+    [fetchTtsBuffer]
+  );
+
   const startMixedAudio = useCallback(
     async (
       _unused: AudioNode | null,
       offsetSec = 0,
-      audioBufOverride?: ArrayBuffer | null
+      audioBufOverride?: ArrayBuffer | null,
+      dataOverride?: OneClickShortData,
+      sceneBuffersOverride?: Array<ArrayBuffer | null>
     ) => {
       stopAllAudio();
       if (!soundEnabled) return;
 
+      const activeData = dataOverride ?? shortData;
+      const activeEffectiveDur = Number(
+        (activeData.totalDurationSec / narrationSpeed).toFixed(2)
+      );
+      const activeScaledScenes = activeData.scenes.map((s) => ({
+        ...s,
+        durationSec: s.durationSec / narrationSpeed,
+      }));
+      const activeSceneBufs = sceneBuffersOverride ?? sceneTtsBuffersRef.current;
+
       try {
+        const externalCtx = new AudioContext();
+        if (externalCtx.state === 'suspended') {
+          await externalCtx.resume().catch(() => {});
+        }
+
+        const hasPerScene = activeSceneBufs.some((b) => b && b.byteLength > 0);
         const rawBuf = audioBufOverride ?? ttsArrayBufferRef.current;
-        if (!rawBuf && 'speechSynthesis' in window) {
-          const u = new SpeechSynthesisUtterance(shortData.fullScriptEnglish);
+
+        if (!hasPerScene && !rawBuf && 'speechSynthesis' in window) {
+          const u = new SpeechSynthesisUtterance(activeData.fullScriptEnglish);
           u.lang = 'en-US';
           u.rate = narrationSpeed;
           window.speechSynthesis.speak(u);
@@ -413,9 +576,11 @@ export function OneClickShortStudio() {
 
         const session = await startStudioAudioMix({
           recordToStream: false,
-          totalDurationSec: effectiveDurationSec,
-          scenes: scaledScenes,
+          externalAudioContext: externalCtx,
+          totalDurationSec: activeEffectiveDur,
+          scenes: activeScaledScenes,
           voiceArrayBuffer: rawBuf,
+          sceneAudioBuffers: hasPerScene ? activeSceneBufs : undefined,
           config: {
             mood: musicMood,
             speed: narrationSpeed,
@@ -431,13 +596,11 @@ export function OneClickShortStudio() {
       }
     },
     [
-      effectiveDurationSec,
       musicMood,
       musicVolume,
       narrationSpeed,
-      scaledScenes,
       sfxEnabled,
-      shortData.fullScriptEnglish,
+      shortData,
       soundEnabled,
       stopAllAudio,
       voiceVolume,
@@ -547,8 +710,13 @@ export function OneClickShortStudio() {
       setCurrentTime(0);
       setExportStatus(null);
       setLastExportMeta(null);
+      setExportedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
       setEditingSceneNumber(null);
       ttsArrayBufferRef.current = null;
+      sceneTtsBuffersRef.current = [];
 
       const settings = loadStudioSettings();
       const generated = await generateOneClickShort(
@@ -558,20 +726,35 @@ export function OneClickShortStudio() {
       );
       setShortData(generated);
       setOriginalShortData(generated);
-      persistShortSnapshot(generated);
 
-      const buf = await fetchTtsBuffer(generated.fullScriptEnglish, voice);
+      // Fetch real 9:16 scene images & per-scene TTS in parallel!
+      const [, ttsResult] = await Promise.all([
+        fetchAllSceneImages(generated),
+        synthesizeAllScenesTts(generated, voice, narrationSpeed),
+      ]);
+
+      setShortData(ttsResult.syncedData);
+      setOriginalShortData(ttsResult.syncedData);
+      persistShortSnapshot(ttsResult.syncedData);
       setIsGenerating(false);
 
       setIsPlaying(true);
-      void startMixedAudio(null, 0, buf);
+      void startMixedAudio(
+        null,
+        0,
+        null,
+        ttsResult.syncedData,
+        ttsResult.buffers
+      );
     },
     [
-      fetchTtsBuffer,
+      fetchAllSceneImages,
+      narrationSpeed,
       persistShortSnapshot,
       selectedCategory,
       startMixedAudio,
       stopAllAudio,
+      synthesizeAllScenesTts,
       topicInput,
       voice,
     ]
@@ -582,11 +765,12 @@ export function OneClickShortStudio() {
     setIsPlaying(false);
     setCurrentTime(0);
     ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
     const { short: optimized, recommendedSpeed } = autoOptimizeShort(shortData);
     setShortData(optimized);
     setNarrationSpeed(recommendedSpeed);
     persistShortSnapshot(optimized);
-    setTtsStatus('ה-Hook והקצב שודרגו אוטומטית! לחצו "נגן" להאזנה.');
+    setTtsStatus('ה-Hook והקצב שודרגו אוטומטית! לחצו "נגן" לסנכרון קריינות מחדש.');
   }, [persistShortSnapshot, shortData, stopAllAudio]);
 
   const handleUpdateScene = useCallback(
@@ -598,6 +782,7 @@ export function OneClickShortStudio() {
         const updated = recalculateShortData(prev, nextScenes);
         if (patch.text !== undefined) {
           ttsArrayBufferRef.current = null;
+          sceneTtsBuffersRef.current = [];
         }
         return updated;
       });
@@ -611,6 +796,7 @@ export function OneClickShortStudio() {
     setCurrentTime(0);
     setEditingSceneNumber(null);
     ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
     setShortData(originalShortData);
     setTtsStatus('התסריט אופס לגרסה המקורית.');
   }, [originalShortData, stopAllAudio]);
@@ -623,6 +809,7 @@ export function OneClickShortStudio() {
       setIsPlaying(false);
       setCurrentTime(0);
       ttsArrayBufferRef.current = null;
+      sceneTtsBuffersRef.current = [];
       setShortData((prev) => {
         const nextScenes = prev.scenes.map((s, idx) =>
           idx === 0 ? { ...s, text: target.text } : s
@@ -695,32 +882,43 @@ export function OneClickShortStudio() {
     } else {
       const startAt = currentTime >= effectiveDurationSec - 0.1 ? 0 : currentTime;
       if (startAt === 0) setCurrentTime(0);
-      if (!ttsArrayBufferRef.current) {
-        await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
+      let activeData = shortData;
+      let activeBuffers = sceneTtsBuffersRef.current;
+      if (!activeBuffers.some((b) => b && b.byteLength > 0)) {
+        const res = await synthesizeAllScenesTts(shortData, voice, narrationSpeed);
+        activeData = res.syncedData;
+        activeBuffers = res.buffers;
+        setShortData(res.syncedData);
       }
       setIsPlaying(true);
-      void startMixedAudio(null, startAt);
+      void startMixedAudio(null, startAt, null, activeData, activeBuffers);
     }
   }, [
     currentTime,
     effectiveDurationSec,
-    fetchTtsBuffer,
     isPlaying,
-    shortData.fullScriptEnglish,
+    narrationSpeed,
+    shortData,
     startMixedAudio,
     stopAllAudio,
+    synthesizeAllScenesTts,
     voice,
   ]);
 
   const handleReplay = useCallback(async () => {
     stopAllAudio();
     setCurrentTime(0);
-    if (!ttsArrayBufferRef.current) {
-      await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
+    let activeData = shortData;
+    let activeBuffers = sceneTtsBuffersRef.current;
+    if (!activeBuffers.some((b) => b && b.byteLength > 0)) {
+      const res = await synthesizeAllScenesTts(shortData, voice, narrationSpeed);
+      activeData = res.syncedData;
+      activeBuffers = res.buffers;
+      setShortData(res.syncedData);
     }
     setIsPlaying(true);
-    void startMixedAudio(null, 0);
-  }, [fetchTtsBuffer, shortData.fullScriptEnglish, startMixedAudio, stopAllAudio, voice]);
+    void startMixedAudio(null, 0, null, activeData, activeBuffers);
+  }, [narrationSpeed, shortData, startMixedAudio, stopAllAudio, synthesizeAllScenesTts, voice]);
 
   const getSlug = useCallback(() => {
     return (
@@ -869,16 +1067,47 @@ export function OneClickShortStudio() {
     setIsPlaying(false);
     setIsExporting(true);
     setExportProgress(0);
-    setExportEtaSec(Math.ceil(effectiveDurationSec));
     setLastExportMeta(null);
-    setExportStatus('מכין קריינות ואודיו להטמעה באיכות HD...');
+    setExportedVideoUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setExportStatus('מכין קריינות מסונכרנת ו-AudioContext...');
 
-    let rawBuf = ttsArrayBufferRef.current;
-    if (!rawBuf) {
-      rawBuf = await fetchTtsBuffer(shortData.fullScriptEnglish, voice);
+    // Wake AudioContext immediately inside user gesture
+    let exportAudioCtx: AudioContext | null = null;
+    try {
+      exportAudioCtx = new AudioContext();
+      if (exportAudioCtx.state === 'suspended') {
+        await exportAudioCtx.resume().catch(() => {});
+      }
+    } catch {
+      exportAudioCtx = null;
     }
 
+    // Ensure per-scene TTS buffers are ready & durations synced to real audio lengths
+    let activeData = shortData;
+    let activeBuffers = sceneTtsBuffersRef.current;
+    if (!activeBuffers.some((b) => b && b.byteLength > 0)) {
+      const synced = await synthesizeAllScenesTts(shortData, voice, narrationSpeed);
+      activeData = synced.syncedData;
+      activeBuffers = synced.buffers;
+      setShortData(synced.syncedData);
+    }
+
+    const activeEffectiveDuration = Number(
+      (activeData.totalDurationSec / narrationSpeed).toFixed(2)
+    );
+    const activeScaledScenes = activeData.scenes.map((s) => ({
+      ...s,
+      durationSec: s.durationSec / narrationSpeed,
+    }));
+    setExportEtaSec(Math.ceil(activeEffectiveDuration));
+
     if (exportCancelledRef.current) {
+      if (exportAudioCtx && exportAudioCtx.state !== 'closed') {
+        void exportAudioCtx.close().catch(() => {});
+      }
       setIsExporting(false);
       setExportEtaSec(null);
       return;
@@ -886,6 +1115,9 @@ export function OneClickShortStudio() {
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
+      if (exportAudioCtx && exportAudioCtx.state !== 'closed') {
+        void exportAudioCtx.close().catch(() => {});
+      }
       setIsExporting(false);
       setExportEtaSec(null);
       return;
@@ -898,9 +1130,13 @@ export function OneClickShortStudio() {
     try {
       mixSession = await startStudioAudioMix({
         recordToStream: true,
-        totalDurationSec: effectiveDurationSec,
-        scenes: scaledScenes,
-        voiceArrayBuffer: rawBuf,
+        externalAudioContext: exportAudioCtx,
+        totalDurationSec: activeEffectiveDuration,
+        scenes: activeScaledScenes,
+        voiceArrayBuffer: ttsArrayBufferRef.current,
+        sceneAudioBuffers: activeBuffers.some((b) => b && b.byteLength > 0)
+          ? activeBuffers
+          : undefined,
         config: {
           mood: musicMood,
           speed: narrationSpeed,
@@ -912,7 +1148,7 @@ export function OneClickShortStudio() {
       });
       exportMixRef.current = mixSession;
 
-      if (mixSession.mediaStream) {
+      if (mixSession.mediaStream && mixSession.mediaStream.getAudioTracks().length > 0) {
         combinedStream = new MediaStream([
           ...videoStream.getVideoTracks(),
           ...mixSession.mediaStream.getAudioTracks(),
@@ -922,9 +1158,15 @@ export function OneClickShortStudio() {
       combinedStream = videoStream;
     }
 
-    // Prefer MP4 (H.264/AAC), gracefully fall back to WebM (VP9/VP8 Opus)
+    // Prefer MP4 (avc1 + mp4a) ONLY if genuinely supported, otherwise WebM (VP9/VP8 + Opus)
     const picked =
-      MIME_PRIORITIES.find((item) => MediaRecorder.isTypeSupported(item.mime)) ?? {
+      MIME_PRIORITIES.find((item) => {
+        try {
+          return MediaRecorder.isTypeSupported(item.mime);
+        } catch {
+          return false;
+        }
+      }) ?? {
         mime: '',
         format: 'WebM' as const,
         label: 'WebM',
@@ -972,15 +1214,31 @@ export function OneClickShortStudio() {
       const blob = new Blob(chunks, {
         type: picked.mime || 'video/webm',
       });
+
+      if (blob.size <= 20 * 1024) {
+        setExportProgress(0);
+        setExportEtaSec(null);
+        setExportStatus(
+          'שגיאה: הקובץ שיוצא קטן מדי (מתחת ל-20KB). נסו דפדפן Chrome/Edge או בטלו תמונה חיצונית.'
+        );
+        setIsExporting(false);
+        return;
+      }
+
       const filename = `${getSlug()}-1080x1920.${ext}`;
-      const url = URL.createObjectURL(blob);
+      const previewUrl = URL.createObjectURL(blob);
+      setExportedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return previewUrl;
+      });
+
+      // Trigger download cleanly using the same Blob URL (revoked on next export / unmount)
       const a = document.createElement('a');
-      a.href = url;
+      a.href = previewUrl;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(url);
 
       setLastExportMeta({
         format: picked.format,
@@ -991,12 +1249,12 @@ export function OneClickShortStudio() {
       });
       setExportProgress(100);
       setExportEtaSec(0);
-      setExportStatus(`הווידאו הורד בהצלחה (${picked.format} · ${picked.label})!`);
+      setExportStatus(`הווידאו הורד ואומת (${picked.format} · ${formatFileSize(blob.size)})!`);
       setIsExporting(false);
     };
 
     recorder.start(200);
-    const totalMs = effectiveDurationSec * 1000;
+    const totalMs = activeEffectiveDuration * 1000;
     const startMs = performance.now();
     const exportFreqBuf = mixSession?.analyser
       ? new Uint8Array(new ArrayBuffer(mixSession.analyser.frequencyBinCount))
@@ -1006,8 +1264,8 @@ export function OneClickShortStudio() {
       if (exportCancelledRef.current) return;
 
       const elapsedMs = now - startMs;
-      const elapsedSec = Math.min(effectiveDurationSec, elapsedMs / 1000);
-      const modelTime = Math.min(shortData.totalDurationSec, elapsedSec * narrationSpeed);
+      const elapsedSec = Math.min(activeEffectiveDuration, elapsedMs / 1000);
+      const modelTime = Math.min(activeData.totalDurationSec, elapsedSec * narrationSpeed);
 
       let waveformLevels: number[] | null = null;
       if (showWaveform && mixSession?.analyser && exportFreqBuf) {
@@ -1015,7 +1273,7 @@ export function OneClickShortStudio() {
         waveformLevels = Array.from(exportFreqBuf, (v) => v / 255);
       }
 
-      drawShortFrame(ctx, shortData, modelTime, visualStateRef.current, captionStyle, {
+      drawShortFrame(ctx, activeData, modelTime, visualStateRef.current, captionStyle, {
         ...renderMediaOptions,
         waveformLevels,
       });
@@ -1037,19 +1295,17 @@ export function OneClickShortStudio() {
     exportRafRef.current = requestAnimationFrame(renderExportFrame);
   }, [
     captionStyle,
-    effectiveDurationSec,
-    fetchTtsBuffer,
     getSlug,
     isExporting,
     musicMood,
     musicVolume,
     narrationSpeed,
     renderMediaOptions,
-    scaledScenes,
     sfxEnabled,
     shortData,
     showWaveform,
     stopAllAudio,
+    synthesizeAllScenesTts,
     voice,
     voiceVolume,
   ]);
@@ -1199,8 +1455,15 @@ export function OneClickShortStudio() {
                 </button>
               );
             })}
-            {ttsStatus && (
-              <span className="mr-auto text-[11px] text-cyan-300">{ttsStatus}</span>
+            {(ttsStatus || imageLoadStatus) && (
+              <div className="mr-auto flex flex-wrap items-center gap-2 text-[11px]">
+                {imageLoadStatus && (
+                  <span className="text-amber-300">{imageLoadStatus}</span>
+                )}
+                {ttsStatus && (
+                  <span className="text-cyan-300">{ttsStatus}</span>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -1458,6 +1721,19 @@ export function OneClickShortStudio() {
                                 </span>
                               </div>
                               <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(regeneratingScenes[scene.sceneNumber]) || isExporting}
+                                  onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
+                                >
+                                  {regeneratingScenes[scene.sceneNumber] ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <RotateCcw className="h-3 w-3" />
+                                  )}
+                                  <span>החלף תמונה</span>
+                                </button>
                                 <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-500/25">
                                   <Upload className="h-3 w-3" />
                                   <span>העלה תמונה</span>
@@ -1487,13 +1763,43 @@ export function OneClickShortStudio() {
                             </div>
                           </div>
                         ) : (
-                          <p
-                            dir="ltr"
-                            onClick={() => !isExporting && setEditingSceneNumber(scene.sceneNumber)}
-                            className="cursor-pointer text-left text-xs leading-relaxed text-zinc-100"
-                          >
-                            {scene.text}
-                          </p>
+                          <div className="space-y-2">
+                            <p
+                              dir="ltr"
+                              onClick={() => !isExporting && setEditingSceneNumber(scene.sceneNumber)}
+                              className="cursor-pointer text-left text-xs leading-relaxed text-zinc-100"
+                            >
+                              {scene.text}
+                            </p>
+                            <div className="flex items-center justify-between gap-2 border-t border-white/6 pt-1.5">
+                              <div className="flex items-center gap-1.5">
+                                {sceneBgUrls[scene.sceneNumber] ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img
+                                    src={sceneBgUrls[scene.sceneNumber]}
+                                    alt={`סצנה ${scene.sceneNumber}`}
+                                    className="h-6 w-4 rounded object-cover border border-white/15"
+                                  />
+                                ) : null}
+                                <span className="text-[10px] text-zinc-500">
+                                  {sceneBgUrls[scene.sceneNumber] ? 'תמונה מוכנה' : 'רקע אוטומטי'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(regeneratingScenes[scene.sceneNumber]) || isExporting}
+                                onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
+                                className="inline-flex items-center gap-1 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 cursor-pointer"
+                              >
+                                {regeneratingScenes[scene.sceneNumber] ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="h-2.5 w-2.5" />
+                                )}
+                                <span>החלף תמונה</span>
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );
@@ -2125,6 +2431,20 @@ export function OneClickShortStudio() {
                 </span>
                 <span>·</span>
                 <span>{lastExportMeta.sizeLabel}</span>
+              </div>
+            )}
+
+            {exportedVideoUrl && (
+              <div className="space-y-1.5 rounded-xl border border-emerald-400/35 bg-black/45 p-2.5">
+                <p className="text-center text-[11px] font-bold text-emerald-200">
+                  צפה בקובץ שיוצא לפני העלאה
+                </p>
+                <video
+                  src={exportedVideoUrl}
+                  controls
+                  playsInline
+                  className="mx-auto block aspect-[9/16] max-h-[340px] w-full rounded-lg bg-black"
+                />
               </div>
             )}
           </div>

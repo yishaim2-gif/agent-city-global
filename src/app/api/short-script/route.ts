@@ -12,6 +12,7 @@ export interface ShortScriptSceneOutput {
   sceneNumber: number;
   label: string;
   text: string;
+  visualPrompt: string;
   durationSec: number;
   iconType: 'lightning' | 'radar' | 'prism' | 'loop';
 }
@@ -53,6 +54,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       sceneNumber: 1,
       label: '⚡ HOOK (2.5s)',
       text: hooks[0].text,
+      visualPrompt: `dramatic macro opening shot illustrating ${cleanTopic}, intense volumetric light rays, deep contrast atmosphere, hyper-realistic photography, no text`,
       durationSec: 2.8,
       iconType: 'lightning',
     },
@@ -60,6 +62,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       sceneNumber: 2,
       label: '🔍 FACT 1 · INTERRUPT',
       text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
+      visualPrompt: `cinematic close-up of ${cleanTopic} in moody ${category} environment, glowing depth of field, ultra detailed particles, no text`,
       durationSec: 5.8,
       iconType: 'radar',
     },
@@ -67,6 +70,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       sceneNumber: 3,
       label: '🔄 FACT 2 · PATTERN SHIFT',
       text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
+      visualPrompt: `dramatic laboratory perspective of ${cleanTopic}, crisp rim lighting, prism reflections, realistic documentary photography, no text`,
       durationSec: 6.2,
       iconType: 'prism',
     },
@@ -74,6 +78,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       sceneNumber: 4,
       label: '🤯 FACT 3 · THE TWIST',
       text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
+      visualPrompt: `epic wide cinematic reveal of ${cleanTopic} suspended in atmospheric light, breathtaking scale, sharp focus, photorealistic, no text`,
       durationSec: 6.5,
       iconType: 'lightning',
     },
@@ -81,6 +86,7 @@ function buildLocalFallback(topic: string, category: string): ShortScriptRespons
       sceneNumber: 5,
       label: '🔁 LOOP & CTA',
       text: `Comment what surprised you most, hit follow, and replay to see why—`,
+      visualPrompt: `mesmerizing symmetrical abstract finale echoing ${cleanTopic}, glowing energy halo, dark slate backdrop, minimal cinematic art, no text`,
       durationSec: 4.4,
       iconType: 'loop',
     },
@@ -156,6 +162,7 @@ Requirements:
    - Scene 3: Surprising Fact 2 with a Pattern Interrupt
    - Scene 4: Surprising Fact 3 / big twist payoff
    - Scene 5: Seamless Loop ending (connects naturally back to Scene 1) + brief CTA
+   For EVERY scene, include a rich, vivid English "visualPrompt" describing what is visually seen on screen (camera angle, subject, lighting, mood — NO text, NO words, NO watermark).
 2. Provide 3 alternative scroll-stopping Hooks (id: "A", "B", "C") for A/B/C testing. Hook "A" MUST match Scene 1's text.
 3. Provide a full YouTube Shorts SEO pack:
    - title: Punchy curiosity title (max 70 chars)
@@ -165,11 +172,11 @@ Requirements:
 Return ONLY valid JSON with this exact schema:
 {
   "scenes": [
-    { "sceneNumber": 1, "label": "⚡ HOOK (2.5s)", "text": "...", "durationSec": 2.8, "iconType": "lightning" },
-    { "sceneNumber": 2, "label": "🔍 FACT 1 · INTERRUPT", "text": "...", "durationSec": 5.5, "iconType": "radar" },
-    { "sceneNumber": 3, "label": "🔄 FACT 2 · PATTERN SHIFT", "text": "...", "durationSec": 6.0, "iconType": "prism" },
-    { "sceneNumber": 4, "label": "🤯 FACT 3 · THE TWIST", "text": "...", "durationSec": 6.2, "iconType": "lightning" },
-    { "sceneNumber": 5, "label": "🔁 LOOP & CTA", "text": "...", "durationSec": 4.5, "iconType": "loop" }
+    { "sceneNumber": 1, "label": "⚡ HOOK (2.5s)", "text": "...", "visualPrompt": "vivid visual scene description, no text", "durationSec": 2.8, "iconType": "lightning" },
+    { "sceneNumber": 2, "label": "🔍 FACT 1 · INTERRUPT", "text": "...", "visualPrompt": "vivid visual scene description, no text", "durationSec": 5.5, "iconType": "radar" },
+    { "sceneNumber": 3, "label": "🔄 FACT 2 · PATTERN SHIFT", "text": "...", "visualPrompt": "vivid visual scene description, no text", "durationSec": 6.0, "iconType": "prism" },
+    { "sceneNumber": 4, "label": "🤯 FACT 3 · THE TWIST", "text": "...", "visualPrompt": "vivid visual scene description, no text", "durationSec": 6.2, "iconType": "lightning" },
+    { "sceneNumber": 5, "label": "🔁 LOOP & CTA", "text": "...", "visualPrompt": "vivid visual scene description, no text", "durationSec": 4.5, "iconType": "loop" }
   ],
   "hooks": [
     { "id": "A", "text": "..." },
@@ -247,6 +254,10 @@ Return ONLY valid JSON with this exact schema:
           typeof s?.iconType === 'string' && validIcons.has(s.iconType)
             ? (s.iconType as ShortScriptSceneOutput['iconType'])
             : defaultIcons[idx % defaultIcons.length];
+        const visualPrompt =
+          typeof s?.visualPrompt === 'string' && s.visualPrompt.trim().length > 6
+            ? s.visualPrompt.trim()
+            : `cinematic visual illustrating ${topic}, scene ${idx + 1}, dramatic lighting, photorealistic, no text`;
 
         return {
           sceneNumber: idx + 1,
@@ -255,6 +266,7 @@ Return ONLY valid JSON with this exact schema:
               ? s.label.trim()
               : `PART ${idx + 1}`,
           text: text || `Key insight number ${idx + 1} about ${topic}.`,
+          visualPrompt,
           durationSec: dur,
           iconType,
         };

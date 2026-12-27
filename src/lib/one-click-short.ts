@@ -26,6 +26,7 @@ export interface ShortScene {
   sceneNumber: number;
   label: string;
   text: string;
+  visualPrompt?: string;
   durationSec: number;
   accentHex: string;
   bgStart: string;
@@ -294,6 +295,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 1,
       label: '⚡ HOOK (2.5s)',
       text: hooks[0].text,
+      visualPrompt: `dramatic macro opening shot illustrating ${cleanTopic}, intense volumetric light rays, deep contrast atmosphere, hyper-realistic photography, no text`,
       durationSec: 2.8,
       accentHex: c1,
       bgStart: '#020617',
@@ -304,6 +306,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 2,
       label: '🔍 FACT 1 · INTERRUPT',
       text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
+      visualPrompt: `cinematic close-up of ${cleanTopic} in moody ${category} environment, glowing depth of field, ultra detailed particles, no text`,
       durationSec: 5.8,
       accentHex: c2,
       bgStart: '#090d16',
@@ -314,6 +317,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 3,
       label: '🔄 FACT 2 · PATTERN SHIFT',
       text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
+      visualPrompt: `dramatic laboratory perspective of ${cleanTopic}, crisp rim lighting, prism reflections, realistic documentary photography, no text`,
       durationSec: 6.2,
       accentHex: c3,
       bgStart: '#18181b',
@@ -324,6 +328,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 4,
       label: '🤯 FACT 3 · THE TWIST',
       text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
+      visualPrompt: `epic wide cinematic reveal of ${cleanTopic} suspended in atmospheric light, breathtaking scale, sharp focus, photorealistic, no text`,
       durationSec: 6.5,
       accentHex: c1,
       bgStart: '#020617',
@@ -334,6 +339,7 @@ export function buildSmartFallbackShort(
       sceneNumber: 5,
       label: '🔁 LOOP & CTA',
       text: `Comment what surprised you most, hit follow, and replay to see why—`,
+      visualPrompt: `mesmerizing symmetrical abstract finale echoing ${cleanTopic}, glowing energy halo, dark slate backdrop, minimal cinematic art, no text`,
       durationSec: 4.4,
       accentHex: '#34d399',
       bgStart: '#020617',
@@ -409,6 +415,7 @@ export async function generateOneClickShort(
         sceneNumber: number;
         label: string;
         text: string;
+        visualPrompt?: string;
         durationSec: number;
         iconType?: SceneIconType;
       }>;
@@ -439,6 +446,9 @@ export async function generateOneClickShort(
         sceneNumber: idx + 1,
         label: s.label || `PART ${idx + 1}`,
         text: s.text.trim(),
+        visualPrompt:
+          s.visualPrompt?.trim() ||
+          `cinematic visual illustrating ${cleanTopic}, scene ${idx + 1}, dramatic lighting, photorealistic, no text`,
         durationSec: Math.max(1.8, Math.min(12, Number(s.durationSec) || 4.5)),
         accentHex: pal[0],
         bgStart: pal[1],
