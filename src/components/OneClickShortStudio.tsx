@@ -1037,6 +1037,7 @@ export function OneClickShortStudio() {
   );
 
   useEffect(() => {
+    if (isExporting) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -1064,6 +1065,7 @@ export function OneClickShortStudio() {
     renderMediaOptions,
     showWaveform,
     isPlaying,
+    isExporting,
   ]);
 
   useEffect(() => {
@@ -1620,7 +1622,7 @@ export function OneClickShortStudio() {
   const handleCancelExport = useCallback(() => {
     exportCancelledRef.current = true;
     if (exportRafRef.current) {
-      cancelAnimationFrame(exportRafRef.current);
+      window.clearTimeout(exportRafRef.current);
       exportRafRef.current = null;
     }
     if (exportRecorderRef.current && exportRecorderRef.current.state !== 'inactive') {
@@ -1718,6 +1720,13 @@ export function OneClickShortStudio() {
       return;
     }
 
+    // Draw the opening frame BEFORE starting captureStream so frame 0 is never black/blank
+    drawShortFrame(ctx, activeData, 0, visualStateRef.current, captionStyle, {
+      ...renderMediaOptions,
+      sceneBgImages: activeSceneBgImages,
+      waveformLevels: null,
+    });
+
     const videoStream = canvas.captureStream(30);
     let combinedStream: MediaStream = videoStream;
     let mixSession: ActiveMixSession | null = null;
@@ -1793,10 +1802,11 @@ export function OneClickShortStudio() {
         mixSession.stop();
         mixSession = null;
       }
+      videoStream.getTracks().forEach((t) => t.stop());
       exportMixRef.current = null;
       exportRecorderRef.current = null;
       if (exportRafRef.current) {
-        cancelAnimationFrame(exportRafRef.current);
+        window.clearTimeout(exportRafRef.current);
         exportRafRef.current = null;
       }
 
@@ -1835,6 +1845,7 @@ export function OneClickShortStudio() {
       a.click();
       document.body.removeChild(a);
 
+      setCurrentTime(activeEffectiveDuration);
       setLastExportMeta({
         format: picked.format,
         codecLabel: picked.label,
@@ -1868,17 +1879,19 @@ export function OneClickShortStudio() {
       }, 150);
     };
 
-    recorder.start(200);
+    recorder.start(1000);
     const totalMs = activeEffectiveDuration * 1000;
     const startMs = performance.now();
+    let lastUiUpdateMs = 0;
+    const FRAME_INTERVAL_MS = 1000 / 30;
     const exportFreqBuf = mixSession?.analyser
       ? new Uint8Array(new ArrayBuffer(mixSession.analyser.frequencyBinCount))
       : null;
 
-    const renderExportFrame = (now: number) => {
+    const renderExportFrame = () => {
       if (exportCancelledRef.current) return;
 
-      const elapsedMs = now - startMs;
+      const elapsedMs = performance.now() - startMs;
       const elapsedSec = Math.min(activeEffectiveDuration, elapsedMs / 1000);
       const modelTime = Math.min(activeData.totalDurationSec, elapsedSec * narrationSpeed);
 
@@ -1893,22 +1906,35 @@ export function OneClickShortStudio() {
         sceneBgImages: activeSceneBgImages,
         waveformLevels,
       });
-      setCurrentTime(elapsedSec);
 
-      const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
-      const eta = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
-      setExportProgress(pct);
-      setExportEtaSec(eta);
-      setExportStatus(`מייצא ${picked.format} (${CANVAS_W}×${CANVAS_H})... ${pct}%`);
+      // Throttle React state updates to ~4Hz so the encoder never starves on the main thread
+      if (elapsedMs - lastUiUpdateMs >= 250 || elapsedMs >= totalMs) {
+        lastUiUpdateMs = elapsedMs;
+        const pct = Math.min(99, Math.round((elapsedMs / totalMs) * 100));
+        const eta = Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+        setExportProgress(pct);
+        setExportEtaSec(eta);
+        setExportStatus(`מייצא ${picked.format} (${CANVAS_W}×${CANVAS_H})... ${pct}%`);
+      }
 
       if (elapsedMs < totalMs) {
-        exportRafRef.current = requestAnimationFrame(renderExportFrame);
+        exportRafRef.current = window.setTimeout(renderExportFrame, FRAME_INTERVAL_MS);
       } else if (recorder.state !== 'inactive') {
-        recorder.stop();
+        // Flush final encoded chunk cleanly before stopping so the ending is never truncated
+        try {
+          recorder.requestData();
+        } catch {
+          // Ignore if unsupported
+        }
+        exportRafRef.current = window.setTimeout(() => {
+          if (recorder.state !== 'inactive' && !exportCancelledRef.current) {
+            recorder.stop();
+          }
+        }, 150);
       }
     };
 
-    exportRafRef.current = requestAnimationFrame(renderExportFrame);
+    renderExportFrame();
   }, [
     activeQueueId,
     captionStyle,

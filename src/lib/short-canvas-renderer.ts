@@ -895,19 +895,13 @@ function drawKenBurnsImage(
 
   const clampedAlpha = Math.max(0, Math.min(1, alpha));
 
-  // Subtle blurred edge backdrop during zoom-punch / crossfade so edges stay rich
+  // Fast, smooth edge backdrop during zoom-punch / crossfade (avoids CPU-blocking ctx.filter blur at 1080x1920)
   if (Math.abs(extraZoom - 1) > 0.015) {
     ctx.save();
-    ctx.globalAlpha = clampedAlpha * 0.72;
-    if ('filter' in ctx) {
-      ctx.filter = 'blur(22px)';
-    }
+    ctx.globalAlpha = clampedAlpha * 0.45;
     ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
-    ctx.scale(1.16, 1.16);
+    ctx.scale(1.18, 1.18);
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-    if ('filter' in ctx) {
-      ctx.filter = 'none';
-    }
     ctx.restore();
   }
 
