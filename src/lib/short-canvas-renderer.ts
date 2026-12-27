@@ -1023,11 +1023,15 @@ function drawKenBurnsImage(
   sceneDuration: number,
   sceneNumber: number,
   extraZoom = 1,
-  alpha = 1
+  alpha = 1,
+  focalY = 0.5
 ) {
   const natW = img.naturalWidth || img.width;
   const natH = img.naturalHeight || img.height;
   if (!natW || !natH) return;
+
+  const clampedFocalY = Math.min(1, Math.max(0, Number.isFinite(focalY) ? focalY : 0.5));
+  const hasCustomFocalY = Math.abs(clampedFocalY - 0.5) > 0.05;
 
   const progress = Math.min(1, Math.max(0, sceneTime / Math.max(0.5, sceneDuration)));
   // Gentle ease-in-out progress for smooth cinematic camera glide
@@ -1050,13 +1054,15 @@ function drawKenBurnsImage(
 
   // Gentle alternating zoom direction per scene
   const zoomIn = sceneNumber % 2 === 1;
-  const baseZoom = isWideLandscape
+  const baseZoomRaw = isWideLandscape
     ? zoomIn
       ? 1.03 + smoothProgress * 0.05
       : 1.08 - smoothProgress * 0.05
     : zoomIn
       ? 1.04 + smoothProgress * 0.09
       : 1.13 - smoothProgress * 0.09;
+  // Slightly deepen zoom when a custom vertical focal point is picked on landscape photos
+  const baseZoom = isWideLandscape && hasCustomFocalY ? Math.max(baseZoomRaw, 1.18) : baseZoomRaw;
   const zoom = baseZoom * extraZoom;
 
   // Maximum safe pan distance so black bars can never appear at edges
@@ -1074,8 +1080,11 @@ function drawKenBurnsImage(
     ? (smoothProgress - 0.5) * Math.min(maxPanY, 16) * panDirY
     : (smoothProgress - 0.5) * Math.min(maxPanY, 26) * panDirY;
 
+  // Shift crop vertically toward focalY (0.2 = top, 0.5 = center, 0.8 = bottom)
+  const baseOffsetY = (0.5 - clampedFocalY) * Math.max(0, drawH * zoom - CANVAS_H);
+
   const panX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
-  const panY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
+  const panY = Math.max(-maxPanY, Math.min(maxPanY, baseOffsetY + targetPanY));
 
   const clampedAlpha = Math.max(0, Math.min(1, alpha));
 
@@ -1189,7 +1198,8 @@ export function drawShortFrame(
         prevScene.durationSec,
         prevScene.sceneNumber,
         outgoingZoom,
-        1 - easeT
+        1 - easeT,
+        prevScene.focalY ?? 0.5
       );
     } else {
       ctx.save();
@@ -1212,7 +1222,8 @@ export function drawShortFrame(
       scene.durationSec,
       scene.sceneNumber,
       incomingWhipZoom,
-      isCrossfading ? easeT : 1
+      isCrossfading ? easeT : 1,
+      scene.focalY ?? 0.5
     );
   } else {
     ctx.save();
@@ -1568,7 +1579,16 @@ export function drawThumbnailFrame(
     media?.sceneBgImages?.[1] ?? media?.globalBgImage ?? null;
 
   if (customImg) {
-    drawKenBurnsImage(ctx, customImg, 0.5, hookScene.durationSec, 1);
+    drawKenBurnsImage(
+      ctx,
+      customImg,
+      0.5,
+      hookScene.durationSec,
+      1,
+      1,
+      1,
+      hookScene.focalY ?? 0.5
+    );
   } else {
     drawCategoryBackground(ctx, short.category, hookScene, 1.4, state);
   }

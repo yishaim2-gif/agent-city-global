@@ -588,15 +588,32 @@ export function OneClickShortStudio() {
 
   const handleSceneImageUpload = useCallback(
     (sceneNumber: number, file: File) => {
-      loadImageFromFile(file, (url, img) => {
-        setSceneBgUrls((prev) => {
-          if (prev[sceneNumber]) URL.revokeObjectURL(prev[sceneNumber]);
-          return { ...prev, [sceneNumber]: url };
-        });
-        setSceneBgImages((prev) => ({ ...prev, [sceneNumber]: img }));
-      });
+      const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+      if (!allowedTypes.has(file.type)) {
+        setImageLoadStatus('פורמט לא נתמך — יש להעלות קובץ JPG, PNG או WebP בלבד.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          setSceneBgUrls((prev) => {
+            const old = prev[sceneNumber];
+            if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
+            return { ...prev, [sceneNumber]: dataUrl };
+          });
+          setSceneBgImages((prev) => ({ ...prev, [sceneNumber]: img }));
+          setSceneImageSources((prev) => ({ ...prev, [sceneNumber]: 'Custom Photo' }));
+          sceneImageFingerprintsRef.current[sceneNumber] = `custom-${sceneNumber}-${file.name}-${file.size}`;
+          setImageLoadStatus(`הועלתה תמונה מקומית לסצנה ${sceneNumber} (Custom Photo)`);
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
     },
-    [loadImageFromFile]
+    []
   );
 
   const handleClearSceneBg = useCallback((sceneNumber: number) => {
@@ -2987,7 +3004,7 @@ export function OneClickShortStudio() {
                   </div>
                 )}
                 {!isEditingThisPrompt && (
-                  <div className="border-t border-white/5 bg-slate-950/80 px-1.5 pb-1.5 pt-1">
+                  <div className="space-y-1.5 border-t border-white/5 bg-slate-950/80 px-1.5 pb-1.5 pt-1">
                     <button
                       type="button"
                       disabled={isBusy || isExporting}
@@ -2997,6 +3014,59 @@ export function OneClickShortStudio() {
                       <Images className="h-3 w-3" />
                       <span>בחר מ-4 תמונות</span>
                     </button>
+                    <label
+                      className={`inline-flex w-full items-center justify-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-1 text-[10px] font-semibold text-emerald-100 transition-colors ${
+                        isBusy || isExporting
+                          ? 'pointer-events-none opacity-50'
+                          : 'cursor-pointer hover:bg-emerald-500/20'
+                      }`}
+                    >
+                      <Upload className="h-3 w-3" />
+                      <span>העלה תמונה</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        disabled={isBusy || isExporting}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleSceneImageUpload(scene.sceneNumber, file);
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+                    <div
+                      className="grid grid-cols-3 gap-0.5 rounded-md border border-white/10 bg-black/40 p-0.5"
+                      title="יישור חיתוך 9:16 (Focal Point)"
+                    >
+                      {(
+                        [
+                          { label: 'עליון', value: 0.2 },
+                          { label: 'מרכז', value: 0.5 },
+                          { label: 'תחתון', value: 0.8 },
+                        ] as const
+                      ).map((opt) => {
+                        const activeFocal = scene.focalY ?? 0.5;
+                        const isSelected = Math.abs(activeFocal - opt.value) < 0.05;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={isExporting}
+                            onClick={() =>
+                              handleUpdateScene(scene.sceneNumber, { focalY: opt.value })
+                            }
+                            className={`rounded px-1 py-0.5 text-[9px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                              isSelected
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'text-zinc-400 hover:bg-white/10 hover:text-zinc-100'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>

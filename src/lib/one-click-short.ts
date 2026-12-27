@@ -36,6 +36,7 @@ export interface ShortScene {
   bgStart: string;
   bgEnd: string;
   iconType?: SceneIconType;
+  focalY?: number;
 }
 
 export interface TimedWord {
