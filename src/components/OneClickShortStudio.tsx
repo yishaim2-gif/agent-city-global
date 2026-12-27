@@ -46,8 +46,11 @@ import {
 import {
   analyzeRetentionScore,
   autoOptimizeShort,
+  buildImageFingerprint,
   buildSmartFallbackShort,
   buildSrtSubtitles,
+  classifyImageQuality,
+  findDuplicateSceneNumbers,
   generateOneClickShort,
   getRandomPreset,
   ONE_CLICK_PRESETS,
@@ -357,6 +360,7 @@ export function OneClickShortStudio() {
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
   const [visualStyle, setVisualStyle] = useState<VisualStyleId>('Cinematic Realism');
   const [sceneImageSources, setSceneImageSources] = useState<Record<number, string>>({});
+  const sceneImageFingerprintsRef = useRef<Record<number, string>>({});
   const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
   const [autoProduceStep, setAutoProduceStep] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [autoProduceLabel, setAutoProduceLabel] = useState<string | null>(null);
@@ -673,9 +677,17 @@ export function OneClickShortStudio() {
         const res = await fetch(`/api/scene-image?${params.toString()}`);
         if (!res.ok) return null;
         const sourceHeader = res.headers.get('X-Image-Source') || 'Photo';
+        const sourceUrlHeader =
+          res.headers.get('X-Image-Url') || res.headers.get('X-Image-Filename');
         const cacheHeader = res.headers.get('X-Image-Cache');
         const blob = await res.blob();
         if (!blob.type.startsWith('image/') || blob.size < 4000) return null;
+
+        sceneImageFingerprintsRef.current[scene.sceneNumber] = buildImageFingerprint(
+          blob.size,
+          sourceUrlHeader,
+          sourceHeader
+        );
 
         const url = URL.createObjectURL(blob);
         const loaded = await new Promise<HTMLImageElement | null>((resolve) => {
@@ -716,6 +728,7 @@ export function OneClickShortStudio() {
       if (total === 0) return {};
       let done = 0;
       const loadedMap: Record<number, HTMLImageElement | null> = {};
+      sceneImageFingerprintsRef.current = {};
       const styleToUse = overrideStyle ?? visualStyle;
       setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total} (${styleToUse})...`);
       const batchSeed = `${Date.now()}-${Math.floor(Math.random() * 9999)}`;
@@ -738,7 +751,37 @@ export function OneClickShortStudio() {
         })
       );
 
-      setImageLoadStatus(`כל ${total} התמונות מוכנות (${styleToUse})`);
+      // Duplicate Image Guard: automatically detect & replace duplicate scenes with a fresh seed
+      const duplicateScenes = findDuplicateSceneNumbers(sceneImageFingerprintsRef.current);
+      if (duplicateScenes.length > 0) {
+        setImageLoadStatus(
+          `זוהו ${duplicateScenes.length} תמונות כפולות — מחליף אוטומטית ב-seed חדש...`
+        );
+        await Promise.all(
+          duplicateScenes.map(async (dupSceneNum) => {
+            const scene = data.scenes.find((s) => s.sceneNumber === dupSceneNum);
+            if (!scene) return;
+            const retrySeed = `dupfix-${Date.now()}-${dupSceneNum}-${Math.floor(Math.random() * 99999)}`;
+            const retryImg = await fetchSingleSceneImage(
+              scene,
+              data.category,
+              retrySeed,
+              styleToUse,
+              undefined,
+              retrySeed
+            );
+            if (retryImg) {
+              loadedMap[dupSceneNum] = retryImg;
+            }
+          })
+        );
+        setImageLoadStatus(
+          `כל ${total} התמונות מוכנות (${duplicateScenes.length} כפילויות הוחלפו אוטומטית)`
+        );
+      } else {
+        setImageLoadStatus(`כל ${total} התמונות מוכנות (${styleToUse})`);
+      }
+
       return loadedMap;
     },
     [fetchSingleSceneImage, visualStyle]
@@ -2274,6 +2317,31 @@ export function OneClickShortStudio() {
     shortData.youtubeTitle,
   ]);
 
+  const channelStats = useMemo(() => {
+    const exportedCount = dailyQueue.filter(
+      (q) => q.status === 'exported' || q.status === 'uploaded'
+    ).length;
+    const uploadedCount = dailyQueue.filter((q) => q.status === 'uploaded').length;
+    const avgRetention =
+      recentShorts.length > 0
+        ? Math.round(
+            recentShorts.reduce(
+              (sum, entry) =>
+                sum +
+                analyzeRetentionScore(entry.shortData, entry.narrationSpeed || 1.1)
+                  .totalScore,
+              0
+            ) / recentShorts.length
+          )
+        : 0;
+    return {
+      exportedCount,
+      uploadedCount,
+      avgRetention,
+      recentCount: recentShorts.length,
+    };
+  }, [dailyQueue, recentShorts]);
+
   const persistDailyQueue = useCallback((next: DailyQueueItem[]) => {
     setDailyQueue(next);
     try {
@@ -2769,14 +2837,26 @@ export function OneClickShortStudio() {
           {shortData.scenes.map((scene) => {
             const imgUrl = sceneBgUrls[scene.sceneNumber] || globalBgUrl;
             const sourceTag = sceneImageSources[scene.sceneNumber];
+            const quality = classifyImageQuality(sourceTag);
+            const isFallback = Boolean(imgUrl && quality.tier === 'fallback');
             const isBusy = Boolean(regeneratingScenes[scene.sceneNumber]) || isRegeneratingAll;
             const scaledDur = (scene.durationSec / narrationSpeed).toFixed(1);
             const isEditingThisPrompt = editingPromptScene === scene.sceneNumber;
+            const qualityBadgeCls =
+              quality.tier === 'ai-hd'
+                ? 'border-cyan-400/45 bg-cyan-500/25 text-cyan-100'
+                : quality.tier === 'verified-photo'
+                  ? 'border-emerald-400/40 bg-emerald-500/25 text-emerald-100'
+                  : 'border-amber-400/60 bg-amber-500/30 text-amber-100';
 
             return (
               <div
                 key={scene.sceneNumber}
-                className="group relative flex flex-col overflow-hidden rounded-xl border border-white/10 bg-zinc-900/70"
+                className={`group relative flex flex-col overflow-hidden rounded-xl border bg-zinc-900/70 transition-colors ${
+                  isFallback
+                    ? 'border-amber-400/70 ring-1 ring-amber-400/45 shadow-md shadow-amber-500/15'
+                    : 'border-white/10'
+                }`}
               >
                 <div className="relative aspect-[9/16] w-full overflow-hidden bg-slate-900">
                   {imgUrl ? (
@@ -2808,11 +2888,19 @@ export function OneClickShortStudio() {
                     </span>
                   </div>
 
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-1.5 pt-5">
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-start gap-1 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-1.5 pt-6">
+                    {imgUrl && (
+                      <span
+                        dir="ltr"
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold ${qualityBadgeCls}`}
+                      >
+                        {quality.label}
+                      </span>
+                    )}
                     {sourceTag ? (
                       <span
                         dir="ltr"
-                        className="inline-block max-w-full truncate rounded border border-emerald-400/30 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-200"
+                        className="inline-block max-w-full truncate rounded border border-white/15 bg-black/55 px-1.5 py-0.5 font-mono text-[8px] font-medium text-zinc-200"
                       >
                         {sourceTag}
                       </span>
@@ -4093,6 +4181,34 @@ export function OneClickShortStudio() {
 
       {/* Batch Shorts Queue — Daily 3 Viral Shorts (localStorage) */}
       <div className="mt-6 border-t border-white/10 pt-5 space-y-3">
+        {/* Compact Channel Stats Row */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/8 px-3 py-2 text-center">
+            <span className="block text-[10px] font-semibold text-cyan-200/80">
+              סה״כ יוצאו
+            </span>
+            <span className="font-mono text-base font-black text-cyan-100">
+              {channelStats.exportedCount}
+            </span>
+          </div>
+          <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/8 px-3 py-2 text-center">
+            <span className="block text-[10px] font-semibold text-emerald-200/80">
+              הועלו ליוטיוב
+            </span>
+            <span className="font-mono text-base font-black text-emerald-100">
+              {channelStats.uploadedCount}
+            </span>
+          </div>
+          <div className="rounded-xl border border-amber-400/20 bg-amber-500/8 px-3 py-2 text-center">
+            <span className="block text-[10px] font-semibold text-amber-200/80">
+              ממוצע Retention
+            </span>
+            <span className="font-mono text-base font-black text-amber-100">
+              {channelStats.recentCount > 0 ? `${channelStats.avgRetention}/100` : '—'}
+            </span>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <CalendarDays className="h-4 w-4 text-amber-300" />

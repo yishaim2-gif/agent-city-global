@@ -1156,4 +1156,64 @@ export function buildSrtSubtitles(
   return blocks.join('\n');
 }
 
+export type ImageQualityTier = 'ai-hd' | 'verified-photo' | 'fallback';
 
+export function classifyImageQuality(sourceHeader?: string | null): {
+  tier: ImageQualityTier;
+  label: 'AI HD' | 'Verified Photo' | 'Fallback';
+} {
+  const s = (sourceHeader || '').toLowerCase().trim();
+  if (!s || s.includes('picsum') || s.includes('fallback') || s.includes('gradient') || s.includes('placeholder')) {
+    return { tier: 'fallback', label: 'Fallback' };
+  }
+  if (
+    s.includes('ai') ||
+    s.includes('flux') ||
+    s.includes('turbo') ||
+    s.includes('pollinations') ||
+    s.includes('imagen')
+  ) {
+    return { tier: 'ai-hd', label: 'AI HD' };
+  }
+  return { tier: 'verified-photo', label: 'Verified Photo' };
+}
+
+export function buildImageFingerprint(
+  blobSize: number,
+  sourceUrlHeader?: string | null,
+  sourceTag?: string | null
+): string {
+  const rawUrl = (sourceUrlHeader || '').trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl, 'https://placeholder.local');
+      const normalized = `${parsed.hostname}${parsed.pathname}`.toLowerCase();
+      if (normalized && normalized !== '/') return normalized;
+    } catch {
+      return rawUrl.split('?')[0].toLowerCase();
+    }
+  }
+  return `${(sourceTag || 'photo').toLowerCase()}:${blobSize}`;
+}
+
+export function findDuplicateSceneNumbers(
+  fingerprints: Record<number, string>
+): number[] {
+  const seen = new Set<string>();
+  const duplicates: number[] = [];
+  const orderedScenes = Object.keys(fingerprints)
+    .map(Number)
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => a - b);
+
+  for (const sceneNum of orderedScenes) {
+    const fp = fingerprints[sceneNum];
+    if (!fp) continue;
+    if (seen.has(fp)) {
+      duplicates.push(sceneNum);
+    } else {
+      seen.add(fp);
+    }
+  }
+  return duplicates;
+}
