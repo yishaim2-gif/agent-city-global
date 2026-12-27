@@ -272,6 +272,41 @@ export const ONE_CLICK_PRESETS: OneClickPreset[] = [
     topicEnglish: 'The 2-minute decision trick that makes billionaires faster',
     palette: ['#eab308', '#34d399', '#042f2e'],
   },
+  {
+    id: 'psy-silence-pause',
+    category: 'Psychology Facts',
+    labelHebrew: 'טריק השתיקה של 3 שניות',
+    topicEnglish: 'The 3-second silence trick that makes anyone reveal the truth',
+    palette: ['#a855f7', '#06b6d4', '#020617'],
+  },
+  {
+    id: 'sci-octopus',
+    category: 'Mind-Blowing Science',
+    labelHebrew: 'לתמנונים יש 9 מוחות נפרדים',
+    topicEnglish: 'Why octopuses basically have nine separate brains',
+    palette: ['#06b6d4', '#6366f1', '#020617'],
+  },
+  {
+    id: 'space-diamond-rain',
+    category: 'Space Mysteries',
+    labelHebrew: 'כוכבי לכת שיורד בהם גשם יהלומים',
+    topicEnglish: 'The planets where it literally rains solid diamonds',
+    palette: ['#38bdf8', '#c084fc', '#020617'],
+  },
+  {
+    id: 'body-heart-signal',
+    category: 'Hidden Human Body Facts',
+    labelHebrew: 'הלב שולח יותר אותות למוח',
+    topicEnglish: 'Why your heart sends more signals to your brain than it receives',
+    palette: ['#f43f5e', '#fbbf24', '#09090b'],
+  },
+  {
+    id: 'bill-morning-phone',
+    category: 'Billionaire Habits',
+    labelHebrew: 'חוק 60 הדקות בלי טלפון בבוקר',
+    topicEnglish: 'Why top CEOs refuse to check their phone for 60 minutes',
+    palette: ['#fbbf24', '#10b981', '#020617'],
+  },
 ];
 
 const POWER_WORDS = new Set([
@@ -497,6 +532,11 @@ export function buildSmartFallbackShort(
     'bill-hour': ['open notebook coffee', 'modern desk sunrise', 'manhattan skyline night', 'library wooden shelves', 'luxury wristwatch macro'],
     'bill-sleep': ['city skyline dusk', 'bedroom window night', 'minimalist desk lamp', 'mechanical watch macro', 'notebook pen dark'],
     'bill-decision': ['manhattan skyscrapers sunset', 'modern office glass', 'hourglass sand desk', 'chess board macro', 'private jet runway'],
+    'psy-silence-pause': ['coffee shop conversation', 'human eye macro', 'modern glass office', 'city night rain', 'hourglass sand desk'],
+    'sci-octopus': ['octopus underwater blue', 'coral reef ocean', 'deep sea jellyfish', 'blue ocean waves', 'glowing sea water'],
+    'space-diamond-rain': ['blue planet space', 'diamond crystal macro', 'lightning storm clouds', 'spiral galaxy nebula', 'night sky telescope'],
+    'body-heart-signal': ['runner track sunrise', 'red neon pulse', 'human hand wrist', 'modern medical lab', 'blue ocean sunrise'],
+    'bill-morning-phone': ['smartphone desk morning', 'coffee cup sunlight', 'open notebook pen', 'manhattan skyline sunrise', 'luxury wristwatch macro'],
   };
 
   const categorySearchQueries: Record<ViralCategory, [string, string, string, string, string]> = {
@@ -947,6 +987,140 @@ export function autoOptimizeShort(short: OneClickShortData): {
     short: recalculateShortData(short, tunedScenes),
     recommendedSpeed: 1.1,
   };
+}
+
+/**
+ * Enhancer 1: Rewrites Scene 1 into a tighter, sharper scroll-stopping Hook.
+ */
+export function sharpenShortHook(short: OneClickShortData): OneClickShortData {
+  const scenes = short.scenes.map((s) => ({ ...s }));
+  if (!scenes[0]) return short;
+
+  const cleanTopic = short.topic.trim().replace(/[?.!]+$/, '');
+  const shortTopic =
+    cleanTopic.length > 52 ? `${cleanTopic.slice(0, 49).trim()}...` : cleanTopic;
+  const current = scenes[0].text.trim();
+
+  const candidateHooks = [
+    `Stop scrolling. Nobody tells you this about ${shortTopic}.`,
+    `Wait — your instincts about ${shortTopic} are dead wrong.`,
+    `99% of people miss this shocking truth about ${shortTopic}.`,
+    `Watch this before you forget why ${shortTopic} happens.`,
+  ];
+
+  // Pick a sharper alternative that differs from the current line
+  const nextHook =
+    candidateHooks.find((h) => h.toLowerCase() !== current.toLowerCase()) ??
+    candidateHooks[0];
+
+  scenes[0].text = nextHook;
+  scenes[0].label = 'HOOK';
+  scenes[0].iconType = 'lightning';
+  scenes[0].durationSec = Math.max(2.6, Math.min(4.4, Number((nextHook.split(/\s+/).length / 3.0).toFixed(1))));
+
+  return recalculateShortData(short, scenes);
+}
+
+/**
+ * Enhancer 2: Trims filler words in Scenes 2-4 and calibrates pacing to 2.7–3.2 WPS (24–32s).
+ */
+export function tightenShortPacing(short: OneClickShortData): {
+  short: OneClickShortData;
+  recommendedSpeed: 1.1;
+} {
+  const fillerPatterns: RegExp[] = [
+    /\b(it turns out that|the thing is that|the truth is that|you need to know that)\s+/gi,
+    /\b(basically|actually|literally|honestly|frankly|really|simply|just|quite|very)\s+/gi,
+    /\b(in fact|you see|right now|for a moment|in other words|believe it or not),?\s+/gi,
+  ];
+
+  const scenes = short.scenes.map((s, idx) => {
+    let text = s.text.trim();
+    if (idx >= 1 && idx <= Math.min(3, short.scenes.length - 2)) {
+      for (const rx of fillerPatterns) {
+        text = text.replace(rx, '');
+      }
+      // Clean double spaces & re-capitalize sentence starts
+      text = text
+        .replace(/\s{2,}/g, ' ')
+        .replace(/\s+([.,!?])/g, '$1')
+        .trim();
+      if (text.length > 0) {
+        text = text.charAt(0).toUpperCase() + text.slice(1);
+      }
+    }
+
+    const words = text.split(/\s+/).filter(Boolean);
+    const targetEffectiveWps = 2.95;
+    // Account for 1.1x playback speed so effective WPS stays in 2.7–3.2 range
+    const rawDuration = (words.length / targetEffectiveWps) * 1.1;
+    const clampedDur = Math.max(3.0, Math.min(7.2, Number(rawDuration.toFixed(1))));
+
+    return {
+      ...s,
+      text: text || s.text,
+      durationSec: clampedDur,
+    };
+  });
+
+  // Scale total duration gently into the 24–32s sweet spot
+  const totalRaw = scenes.reduce((acc, s) => acc + s.durationSec, 0) / 1.1;
+  if (totalRaw > 32) {
+    const ratio = 30 / totalRaw;
+    for (const s of scenes) {
+      s.durationSec = Math.max(2.6, Number((s.durationSec * ratio).toFixed(1)));
+    }
+  } else if (totalRaw < 24) {
+    const ratio = 25 / Math.max(1, totalRaw);
+    for (const s of scenes) {
+      s.durationSec = Math.min(8.2, Number((s.durationSec * ratio).toFixed(1)));
+    }
+  }
+
+  return {
+    short: recalculateShortData(short, scenes),
+    recommendedSpeed: 1.1,
+  };
+}
+
+/**
+ * Enhancer 3: Strengthens Scene 5 ending so it bridges seamlessly back into Scene 1 (loop).
+ */
+export function strengthenShortLoop(short: OneClickShortData): OneClickShortData {
+  const scenes = short.scenes.map((s) => ({ ...s }));
+  const lastIdx = scenes.length - 1;
+  if (lastIdx < 1) return short;
+
+  const hookFirstWords = (scenes[0]?.text ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9\s']/g, '')
+    .split(/\s+/)
+    .slice(0, 3)
+    .join(' ')
+    .toLowerCase();
+
+  let baseText = scenes[lastIdx].text
+    .trim()
+    .replace(/\s*[—–-]\s*which is (?:exactly )?why.*$/i, '')
+    .replace(/\s*and that's (?:exactly )?why.*$/i, '')
+    .replace(/[.!?…—–-]+$/, '')
+    .trim();
+
+  if (!baseText) {
+    baseText = 'Most people never catch it the first time';
+  }
+
+  const bridge = hookFirstWords
+    ? ` — and that's why you have to remember: ${hookFirstWords}...`
+    : ' — which is exactly why you should watch from the start...';
+
+  scenes[lastIdx].text = `${baseText}${bridge}`;
+  scenes[lastIdx].iconType = 'loop';
+  scenes[lastIdx].label = 'LOOP CTA';
+  const wc = scenes[lastIdx].text.split(/\s+/).filter(Boolean).length;
+  scenes[lastIdx].durationSec = Math.max(3.6, Math.min(7.5, Number((wc / 2.9).toFixed(1))));
+
+  return recalculateShortData(short, scenes);
 }
 
 function formatSrtTimestamp(totalSeconds: number): string {

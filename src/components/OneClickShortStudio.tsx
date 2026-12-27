@@ -53,6 +53,9 @@ import {
   ONE_CLICK_PRESETS,
   recalculateShortData,
   SCENE_ICON_OPTIONS,
+  sharpenShortHook,
+  strengthenShortLoop,
+  tightenShortPacing,
   VIRAL_CATEGORIES,
   type OneClickShortData,
   type SceneIconType,
@@ -1225,6 +1228,43 @@ export function OneClickShortStudio() {
     setNarrationSpeed(recommendedSpeed);
     persistShortSnapshot(optimized);
     setTtsStatus('ה-Hook והקצב שודרגו אוטומטית! לחצו "נגן" לסנכרון קריינות מחדש.');
+  }, [persistShortSnapshot, shortData, stopAllAudio]);
+
+  const handleSharpenHook = useCallback(() => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
+    const updated = sharpenShortHook(shortData);
+    setShortData(updated);
+    persistShortSnapshot(updated);
+    setTtsStatus('סצנה 1 חודדה לפתיח עוצר גלילה קצר יותר! לחצו "נגן" להאזנה.');
+  }, [persistShortSnapshot, shortData, stopAllAudio]);
+
+  const handleTightenPacing = useCallback(() => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
+    const { short: tightened, recommendedSpeed } = tightenShortPacing(shortData);
+    setShortData(tightened);
+    setNarrationSpeed(recommendedSpeed);
+    persistShortSnapshot(tightened);
+    setTtsStatus('מילים מיותרות קוצצו והקצב הותאם לטווח 2.7–3.2 מילים/שנ׳ (24–32s).');
+  }, [persistShortSnapshot, shortData, stopAllAudio]);
+
+  const handleStrengthenLoop = useCallback(() => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setCurrentTime(0);
+    ttsArrayBufferRef.current = null;
+    sceneTtsBuffersRef.current = [];
+    const updated = strengthenShortLoop(shortData);
+    setShortData(updated);
+    persistShortSnapshot(updated);
+    setTtsStatus('סצנה 5 חוזקה בגשר Loop חלק שמחבר חזרה אל סצנה 1!');
   }, [persistShortSnapshot, shortData, stopAllAudio]);
 
   const handleUpdateScene = useCallback(
@@ -2939,6 +2979,40 @@ export function OneClickShortStudio() {
                   >
                     <Zap className="h-3.5 w-3.5" />
                     <span>שפר Hook וקצב אוטומטית</span>
+                  </button>
+                </div>
+
+                {/* 1-Click Viral Script Enhancers */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    id="enhancer-hook-btn"
+                    disabled={isExporting}
+                    onClick={handleSharpenHook}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-2.5 py-1.5 text-[11px] font-bold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Zap className="h-3 w-3" />
+                    <span>חדד Hook</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="enhancer-pace-btn"
+                    disabled={isExporting}
+                    onClick={handleTightenPacing}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-purple-400/35 bg-purple-500/12 px-2.5 py-1.5 text-[11px] font-bold text-purple-100 transition-colors hover:bg-purple-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Gauge className="h-3 w-3" />
+                    <span>קצב מהיר יותר</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="enhancer-loop-btn"
+                    disabled={isExporting}
+                    onClick={handleStrengthenLoop}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/12 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>חזק Loop סיום</span>
                   </button>
                 </div>
 
