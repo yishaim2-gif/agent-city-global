@@ -1022,6 +1022,7 @@ export interface RenderMediaOptions {
   globalBgImage?: HTMLImageElement | null;
   sceneBgImages?: Record<number, HTMLImageElement | null>;
   channelWatermark?: string;
+  showWatermark?: boolean;
   showWaveform?: boolean;
   waveformLevels?: number[] | null;
   showLoopCta?: boolean;
@@ -1434,7 +1435,9 @@ export function drawShortFrame(
   ctx.restore();
 
   // 6. Optional refined Channel Watermark in top-left safe zone
-  drawChannelWatermark(ctx, media?.channelWatermark);
+  if (media?.showWatermark !== false) {
+    drawChannelWatermark(ctx, media?.channelWatermark);
+  }
 
   // 6.2 Optional Series Badge (Part 1 / Part 2 / Part 3) in top-right safe zone
   drawSeriesBadge(ctx, media?.seriesPart);
@@ -1502,12 +1505,17 @@ export function drawShortFrame(
     ctx.restore();
   }
 
-  // 8. Subtle footer credit above bottom safe margin (only when no custom watermark set)
-  if (!media?.channelWatermark?.trim()) {
+  // 8. Customizable bottom brand text (hidden completely when showWatermark === false for White-Label)
+  if (media?.showWatermark !== false) {
+    const footerBrand =
+      media?.channelWatermark?.trim().toUpperCase() || 'AGENT CITY GLOBAL';
+    ctx.save();
+    ctx.direction = 'ltr';
     ctx.textAlign = 'center';
     ctx.font = '600 24px Inter, system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.42)';
-    ctx.fillText('AGENT CITY GLOBAL', CANVAS_W / 2, CANVAS_H - 96);
+    ctx.fillStyle = 'rgba(255,255,255,0.44)';
+    ctx.fillText(footerBrand, CANVAS_W / 2, CANVAS_H - 96);
+    ctx.restore();
   }
 
   // 9. Subtle cinematic light pulse on scene cuts (complements 200ms crossfade + whip-zoom)
@@ -1850,12 +1858,16 @@ export function drawThumbnailFrame(
     });
     ctx.restore();
 
-    drawChannelWatermark(ctx, media?.channelWatermark);
+    if (media?.showWatermark !== false) {
+      drawChannelWatermark(ctx, media?.channelWatermark);
+    }
     return;
   }
 
   // Style A: Big Bold Hook over Scene 1 image with high contrast
-  drawChannelWatermark(ctx, media?.channelWatermark);
+  if (media?.showWatermark !== false) {
+    drawChannelWatermark(ctx, media?.channelWatermark);
+  }
 
   // Bold category pill
   ctx.save();

@@ -346,6 +346,8 @@ export function OneClickShortStudio() {
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
 
   const [channelWatermark, setChannelWatermark] = useState<string>('');
+  const [showWatermark, setShowWatermark] = useState<boolean>(true);
+  const [affiliateLink, setAffiliateLink] = useState<string>('');
   const [globalBgUrl, setGlobalBgUrl] = useState<string | null>(null);
   const [globalBgImage, setGlobalBgImage] = useState<HTMLImageElement | null>(null);
   const [sceneBgUrls, setSceneBgUrls] = useState<Record<number, string>>({});
@@ -487,6 +489,10 @@ export function OneClickShortStudio() {
     try {
       const savedWm = window.localStorage.getItem('agent_city_channel_watermark_v1');
       if (savedWm) setChannelWatermark(savedWm);
+      const savedShowWm = window.localStorage.getItem('agent_city_show_watermark_v1');
+      if (savedShowWm === '0' || savedShowWm === 'false') setShowWatermark(false);
+      const savedAff = window.localStorage.getItem('agent_city_affiliate_link_v1');
+      if (savedAff) setAffiliateLink(savedAff);
     } catch {
       // Ignore storage access errors
     }
@@ -595,6 +601,25 @@ export function OneClickShortStudio() {
     }
   }, [channelWatermark]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'agent_city_show_watermark_v1',
+        showWatermark ? '1' : '0'
+      );
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [showWatermark]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('agent_city_affiliate_link_v1', affiliateLink);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [affiliateLink]);
+
   const loadImageFromFile = useCallback(
     (file: File, onLoaded: (url: string, img: HTMLImageElement) => void) => {
       if (!file.type.startsWith('image/')) return;
@@ -677,6 +702,7 @@ export function OneClickShortStudio() {
       globalBgImage,
       sceneBgImages,
       channelWatermark,
+      showWatermark,
       showWaveform,
       showLoopCta,
       seriesPart,
@@ -688,6 +714,7 @@ export function OneClickShortStudio() {
       globalBgImage,
       sceneBgImages,
       channelWatermark,
+      showWatermark,
       showWaveform,
       showLoopCta,
       seriesPart,
@@ -2380,25 +2407,34 @@ export function OneClickShortStudio() {
     ];
   }, [effectiveYoutubeTitle, seriesPart, shortData.topic]);
 
+  const effectiveYoutubeDescription = useMemo(() => {
+    const cleanLink = affiliateLink.trim();
+    if (!cleanLink) return shortData.youtubeDescription;
+    return `${shortData.youtubeDescription}\n\n🔗 Check out our top pick here: ${cleanLink}`;
+  }, [affiliateLink, shortData.youtubeDescription]);
+
   const pinnedCommentCta = useMemo(() => {
     const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
-    return `Did you already know this about "${cleanTopic}"? 👇 Comment YES or NO — and tag a friend who needs to see this!`;
-  }, [shortData.topic]);
+    const base = `Did you already know this about "${cleanTopic}"? 👇 Comment YES or NO — and tag a friend who needs to see this!`;
+    const cleanLink = affiliateLink.trim();
+    if (!cleanLink) return base;
+    return `${base}\n🔗 Grab the link here: ${cleanLink}`;
+  }, [affiliateLink, shortData.topic]);
 
   const fullYoutubePackText = useMemo(() => {
     const titleBlock = ctrTitles.map((t, i) => `Option ${i + 1}: ${t}`).join('\n');
     return [
       `TITLE:\n${effectiveYoutubeTitle}`,
       `CTR ALTERNATIVES:\n${titleBlock}`,
-      `DESCRIPTION:\n${shortData.youtubeDescription}`,
+      `DESCRIPTION:\n${effectiveYoutubeDescription}`,
       `HASHTAGS:\n${shortData.youtubeHashtags.join(' ')}`,
       `PINNED COMMENT:\n${pinnedCommentCta}`,
     ].join('\n\n');
   }, [
     ctrTitles,
+    effectiveYoutubeDescription,
     effectiveYoutubeTitle,
     pinnedCommentCta,
-    shortData.youtubeDescription,
     shortData.youtubeHashtags,
   ]);
 
@@ -4132,22 +4168,44 @@ export function OneClickShortStudio() {
 
               {/* Channel Watermark (persisted in localStorage) */}
               <div className="space-y-1.5 border-t border-white/10 pt-4">
-                <label
-                  htmlFor="channel-watermark-input"
-                  className="block text-xs font-bold text-white"
-                >
-                  מיתוג ערוץ עדין (Channel Watermark · אופציונלי)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="channel-watermark-input"
+                    className="block text-xs font-bold text-white"
+                  >
+                    שם הערוץ או הלקוח בווידאו
+                  </label>
+                  <button
+                    type="button"
+                    id="toggle-watermark-btn"
+                    onClick={() => setShowWatermark((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      showWatermark
+                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                        : 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {showWatermark ? (
+                      <Eye className="h-3 w-3" />
+                    ) : (
+                      <EyeOff className="h-3 w-3" />
+                    )}
+                    <span>
+                      {showWatermark ? 'מוצג בווידאו' : 'מוסתר (White-Label)'}
+                    </span>
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     id="channel-watermark-input"
                     type="text"
                     dir="ltr"
                     maxLength={32}
+                    disabled={!showWatermark}
                     value={channelWatermark}
                     onChange={(e) => setChannelWatermark(e.target.value)}
                     placeholder="e.g. @MindBlownShorts"
-                    className="flex-1 rounded-xl border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs text-white placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none"
+                    className="flex-1 rounded-xl border border-white/12 bg-slate-950 px-3 py-2 text-left text-xs text-white placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none disabled:opacity-45"
                   />
                   {channelWatermark && (
                     <button
@@ -4160,7 +4218,7 @@ export function OneClickShortStudio() {
                   )}
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  נשמר אוטומטית ב-localStorage ומופיע בשקיפות מעודנת גם בייצוא הווידאו וגם ב-Thumbnail.
+                  מחליף את הכיתוב התחתון והפינה העליונה (שמור ב-localStorage). כבו כדי לייצא גרסת White-Label נקייה למכירה ללקוחות.
                 </p>
               </div>
 
@@ -4235,16 +4293,45 @@ export function OneClickShortStudio() {
                   ))}
                 </div>
 
+                <div className="rounded-lg border border-amber-400/25 bg-amber-500/8 px-3 py-2.5 space-y-1.5">
+                  <label
+                    htmlFor="affiliate-link-input"
+                    className="block text-[10px] font-bold text-amber-200"
+                  >
+                    קישור Affiliate או מוצר (אופציונלי — משתלב אוטומטית בתיאור וב-Pin Comment)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="affiliate-link-input"
+                      type="url"
+                      dir="ltr"
+                      value={affiliateLink}
+                      onChange={(e) => setAffiliateLink(e.target.value)}
+                      placeholder="https://your-product-or-affiliate-link.com"
+                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-left text-xs text-white placeholder:text-zinc-500 focus:border-amber-400/60 focus:outline-none"
+                    />
+                    {affiliateLink && (
+                      <button
+                        type="button"
+                        onClick={() => setAffiliateLink('')}
+                        className="rounded-lg border border-white/15 bg-zinc-900 px-2.5 py-1.5 text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                      >
+                        נקה
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <span className="block text-[10px] text-zinc-400">
                       תיאור קצר מותאם אלגוריתם (EN)
                     </span>
                     <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-200">
-                      {shortData.youtubeDescription}
+                      {effectiveYoutubeDescription}
                     </p>
                   </div>
-                  <CopyButton text={shortData.youtubeDescription} label="העתק" size="xs" />
+                  <CopyButton text={effectiveYoutubeDescription} label="העתק" size="xs" />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
