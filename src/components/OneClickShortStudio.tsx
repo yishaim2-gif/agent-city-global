@@ -75,10 +75,12 @@ import {
   CANVAS_H,
   CANVAS_W,
   CAPTION_STYLES,
+  COLOR_GRADE_OPTIONS,
   createSceneVisualState,
   drawShortFrame,
   drawThumbnailFrame,
   type CaptionStyleId,
+  type ColorGradeId,
   type RenderMediaOptions,
   type SceneVisualState,
   type ThumbnailVariant,
@@ -324,6 +326,8 @@ export function OneClickShortStudio() {
   const [musicVolume, setMusicVolume] = useState<number>(0.45);
   const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
+  const [sfxVolume, setSfxVolume] = useState<number>(0.75);
+  const [colorGrade, setColorGrade] = useState<ColorGradeId>('teal_orange');
   const [showWaveform, setShowWaveform] = useState<boolean>(true);
   const [showLoopCta, setShowLoopCta] = useState<boolean>(true);
   const [seriesPart, setSeriesPart] = useState<'' | 'Part 1' | 'Part 2' | 'Part 3'>('');
@@ -641,8 +645,17 @@ export function OneClickShortStudio() {
       showWaveform,
       showLoopCta,
       seriesPart,
+      colorGrade,
     }),
-    [globalBgImage, sceneBgImages, channelWatermark, showWaveform, showLoopCta, seriesPart]
+    [
+      globalBgImage,
+      sceneBgImages,
+      channelWatermark,
+      showWaveform,
+      showLoopCta,
+      seriesPart,
+      colorGrade,
+    ]
   );
 
   const effectiveDurationSec = useMemo(
@@ -1106,6 +1119,7 @@ export function OneClickShortStudio() {
             musicVolume,
             voiceVolume,
             sfxEnabled,
+            sfxVolume,
           },
           offsetSec,
         });
@@ -1119,6 +1133,7 @@ export function OneClickShortStudio() {
       musicVolume,
       narrationSpeed,
       sfxEnabled,
+      sfxVolume,
       shortData,
       soundEnabled,
       stopAllAudio,
@@ -1878,6 +1893,7 @@ export function OneClickShortStudio() {
           musicVolume,
           voiceVolume,
           sfxEnabled,
+          sfxVolume,
         },
         offsetSec: 0,
       });
@@ -2077,6 +2093,7 @@ export function OneClickShortStudio() {
     renderMediaOptions,
     sceneBgImages,
     sfxEnabled,
+    sfxVolume,
     shortData,
     showWaveform,
     stopAllAudio,
@@ -3782,6 +3799,60 @@ export function OneClickShortStudio() {
                     aria-label="עוצמת קריינות"
                     className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-cyan-400 disabled:opacity-40"
                   />
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                    <span>עוצמת אפקטים (SFX · Hook Chord)</span>
+                    <span className="font-mono text-zinc-200">
+                      {Math.round(sfxVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    id="sfx-volume-slider"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={sfxVolume}
+                    disabled={isExporting || !sfxEnabled}
+                    onChange={(e) => setSfxVolume(Number(e.target.value))}
+                    aria-label="עוצמת אפקטי מעבר וסאונד"
+                    className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-amber-400 disabled:opacity-40"
+                  />
+                </div>
+              </div>
+
+              {/* Cinematic Color Grade LUT Selector */}
+              <div className="border-t border-white/10 pt-3">
+                <div className="mb-2 flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-amber-200">
+                    פילטר צבע קולנועי (LUT Color Grade)
+                  </span>
+                  <span className="text-zinc-400">חל על כל 5 התמונות</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {COLOR_GRADE_OPTIONS.map((lut) => {
+                    const active = colorGrade === lut.id;
+                    return (
+                      <button
+                        key={lut.id}
+                        type="button"
+                        disabled={isExporting}
+                        onClick={() => setColorGrade(lut.id)}
+                        className={`rounded-xl border px-2.5 py-2 text-right transition-all cursor-pointer disabled:opacity-50 ${
+                          active
+                            ? 'border-amber-400/75 bg-amber-500/20 text-amber-100 shadow-sm shadow-amber-500/15'
+                            : 'border-white/10 bg-black/30 text-zinc-300 hover:border-white/25'
+                        }`}
+                      >
+                        <div dir="ltr" className="text-left text-[11px] font-bold">
+                          {lut.label}
+                        </div>
+                        <div className="text-[10px] text-zinc-400">{lut.desc}</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

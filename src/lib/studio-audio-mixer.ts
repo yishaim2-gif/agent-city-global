@@ -27,6 +27,8 @@ export interface AudioMixConfig {
   voiceVolume: number;
   /** Enable subtle Whoosh & Pop transitions */
   sfxEnabled: boolean;
+  /** 0.0 to 1.0 — SFX volume multiplier (default 0.75) */
+  sfxVolume?: number;
 }
 
 export interface ActiveMixSession {
@@ -105,6 +107,35 @@ function schedulePop(
 
   osc.start(when);
   osc.stop(when + 0.11);
+}
+
+/**
+ * Plays a short, subtle 180ms opening chord synced with the Hook Card entrance
+ * to capture attention inside the first 2 seconds.
+ */
+function scheduleHookChord(
+  ctx: AudioContext,
+  destination: AudioNode,
+  when: number,
+  volume = 0.14
+) {
+  const freqs = [261.63, 329.63, 392.0]; // Warm C-major triad
+  for (let idx = 0; idx < freqs.length; idx += 1) {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = idx === 0 ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freqs[idx], when);
+
+    const noteVol = volume / (idx === 0 ? 1 : 1.35);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.linearRampToValueAtTime(noteVol, when + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.18);
+
+    osc.connect(g);
+    g.connect(destination);
+    osc.start(when);
+    osc.stop(when + 0.2);
+  }
 }
 
 /**
@@ -561,10 +592,11 @@ export async function startStudioAudioMix(params: {
     );
   }
 
-  // 3. Schedule crisp Whoosh & subtle Pop SFX at Hook opening and every scene cut
-  if (config.sfxEnabled) {
+  // 3. Schedule crisp Whoosh, subtle Pop SFX & 180ms opening Hook Chord
+  const sfxVolNorm = Math.max(0, Math.min(1, config.sfxVolume ?? 0.75));
+  if (config.sfxEnabled && sfxVolNorm > 0.005) {
     const sfxGain = audioContext.createGain();
-    sfxGain.gain.setValueAtTime(0.85, startAt);
+    sfxGain.gain.setValueAtTime(sfxVolNorm * 1.1, startAt);
     sfxGain.connect(compressor);
 
     let cursor = 0;
@@ -575,6 +607,9 @@ export async function startStudioAudioMix(params: {
         const when = startAt + Math.max(0, cutTime - offsetSec);
         scheduleWhoosh(audioContext, sfxGain, when, noiseBuffer, i === 0 ? 0.24 : 0.17);
         schedulePop(audioContext, sfxGain, when + 0.04, i === 0 ? 0.2 : 0.13);
+        if (i === 0) {
+          scheduleHookChord(audioContext, sfxGain, when, 0.14);
+        }
       }
       cursor += scaledDur;
     }

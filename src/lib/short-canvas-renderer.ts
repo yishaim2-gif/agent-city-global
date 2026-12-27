@@ -954,6 +954,19 @@ function isViralPowerKeyword(rawWord: string): boolean {
   return SMART_POWER_WORDS.has(clean);
 }
 
+export type ColorGradeId = 'natural' | 'teal_orange' | 'noir' | 'vibrant';
+
+export const COLOR_GRADE_OPTIONS: Array<{
+  id: ColorGradeId;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'natural', label: 'Natural Clean', desc: 'נקי וטבעי' },
+  { id: 'teal_orange', label: 'Cinema Teal-Orange', desc: 'קולנועי חם-קר' },
+  { id: 'noir', label: 'Moody Noir', desc: 'דרמטי וכהה' },
+  { id: 'vibrant', label: 'Vibrant Viral', desc: 'חי ובוהק ל-Shorts' },
+];
+
 export interface RenderMediaOptions {
   globalBgImage?: HTMLImageElement | null;
   sceneBgImages?: Record<number, HTMLImageElement | null>;
@@ -962,6 +975,7 @@ export interface RenderMediaOptions {
   waveformLevels?: number[] | null;
   showLoopCta?: boolean;
   seriesPart?: 'Part 1' | 'Part 2' | 'Part 3' | '';
+  colorGrade?: ColorGradeId;
 }
 
 /**
@@ -1111,22 +1125,70 @@ function drawKenBurnsImage(
  * Applies a subtle unified cinematic color grade & readability scrim so all 5 scene
  * images (regardless of source) look like one cohesive high-production Short.
  */
-function drawUnifiedColorGrade(ctx: CanvasRenderingContext2D) {
-  // Subtle cool-teal shadows / warm top kiss grade
+function drawUnifiedColorGrade(
+  ctx: CanvasRenderingContext2D,
+  colorGrade: ColorGradeId = 'teal_orange'
+) {
   ctx.save();
-  const grade = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-  grade.addColorStop(0, 'rgba(14, 165, 233, 0.09)');
-  grade.addColorStop(0.5, 'rgba(15, 23, 42, 0.06)');
-  grade.addColorStop(1, 'rgba(245, 158, 11, 0.08)');
-  ctx.fillStyle = grade;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // Soft dark scrim overlay so captions pop cleanly over any photo
+  if (colorGrade === 'noir') {
+    // Subtle moody desaturation + deep cool contrast using fast composite layer
+    ctx.globalCompositeOperation = 'saturation';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.globalCompositeOperation = 'source-over';
+    const noirTint = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    noirTint.addColorStop(0, 'rgba(2, 6, 23, 0.25)');
+    noirTint.addColorStop(1, 'rgba(9, 9, 11, 0.42)');
+    ctx.fillStyle = noirTint;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else if (colorGrade === 'vibrant') {
+    // Punchy Shorts vibrancy using fast soft-light gradient (no CPU blur)
+    ctx.globalCompositeOperation = 'soft-light';
+    const vibGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+    vibGrad.addColorStop(0, 'rgba(6, 182, 212, 0.34)');
+    vibGrad.addColorStop(0.5, 'rgba(168, 85, 247, 0.22)');
+    vibGrad.addColorStop(1, 'rgba(250, 204, 21, 0.3)');
+    ctx.fillStyle = vibGrad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (colorGrade === 'natural') {
+    // Clean, minimal subtle warm-neutral clarity
+    const clean = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    clean.addColorStop(0, 'rgba(255, 255, 255, 0.03)');
+    clean.addColorStop(1, 'rgba(2, 6, 23, 0.12)');
+    ctx.fillStyle = clean;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else {
+    // Cinema Teal-Orange (default)
+    ctx.globalCompositeOperation = 'soft-light';
+    const grade = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+    grade.addColorStop(0, 'rgba(14, 165, 233, 0.28)');
+    grade.addColorStop(0.5, 'rgba(15, 23, 42, 0.08)');
+    grade.addColorStop(1, 'rgba(245, 158, 11, 0.26)');
+    ctx.fillStyle = grade;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // Soft dark readability scrim so captions pop cleanly over any photo
   const scrim = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-  scrim.addColorStop(0, 'rgba(2, 6, 23, 0.5)');
-  scrim.addColorStop(0.45, 'rgba(2, 6, 23, 0.28)');
-  scrim.addColorStop(0.75, 'rgba(2, 6, 23, 0.52)');
-  scrim.addColorStop(1, 'rgba(2, 6, 23, 0.72)');
+  if (colorGrade === 'noir') {
+    scrim.addColorStop(0, 'rgba(2, 6, 23, 0.62)');
+    scrim.addColorStop(0.45, 'rgba(2, 6, 23, 0.34)');
+    scrim.addColorStop(0.75, 'rgba(2, 6, 23, 0.6)');
+    scrim.addColorStop(1, 'rgba(2, 6, 23, 0.82)');
+  } else if (colorGrade === 'natural') {
+    scrim.addColorStop(0, 'rgba(2, 6, 23, 0.36)');
+    scrim.addColorStop(0.45, 'rgba(2, 6, 23, 0.16)');
+    scrim.addColorStop(0.75, 'rgba(2, 6, 23, 0.42)');
+    scrim.addColorStop(1, 'rgba(2, 6, 23, 0.64)');
+  } else {
+    scrim.addColorStop(0, 'rgba(2, 6, 23, 0.5)');
+    scrim.addColorStop(0.45, 'rgba(2, 6, 23, 0.28)');
+    scrim.addColorStop(0.75, 'rgba(2, 6, 23, 0.52)');
+    scrim.addColorStop(1, 'rgba(2, 6, 23, 0.72)');
+  }
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   ctx.restore();
@@ -1239,7 +1301,7 @@ export function drawShortFrame(
   }
 
   // 1c. Unified cinematic Color Grade + readability scrim
-  drawUnifiedColorGrade(ctx);
+  drawUnifiedColorGrade(ctx, media?.colorGrade);
 
   // 2. Central animated vector icon ONLY when no real background photo is present
   if (!customImg) {
@@ -1652,7 +1714,7 @@ export function drawThumbnailFrame(
 
   if (variant === 'B') {
     // Style B: Split Drama — glowing top ribbon bar + dramatic center band + giant centered headline
-    drawUnifiedColorGrade(ctx);
+    drawUnifiedColorGrade(ctx, media?.colorGrade);
 
     ctx.save();
     const bannerH = 148;
