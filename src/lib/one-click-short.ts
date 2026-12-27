@@ -8,12 +8,30 @@ export type ViralCategory =
   | 'Hidden Human Body Facts'
   | 'Billionaire Habits';
 
+export type RpmTier = 'high-rpm' | 'high-viral';
+
 export interface OneClickPreset {
   id: string;
   category: ViralCategory;
   labelHebrew: string;
   topicEnglish: string;
   palette: [string, string, string];
+  rpmTier?: RpmTier;
+}
+
+export function getCategoryRpmTier(
+  category: ViralCategory,
+  preset?: Pick<OneClickPreset, 'rpmTier'>
+): { tier: RpmTier; label: 'High RPM' | 'High Viral' } {
+  const tier: RpmTier =
+    preset?.rpmTier ??
+    (category === 'Billionaire Habits' || category === 'AI and Tech'
+      ? 'high-rpm'
+      : 'high-viral');
+  return {
+    tier,
+    label: tier === 'high-rpm' ? 'High RPM' : 'High Viral',
+  };
 }
 
 export type SceneIconType = 'lightning' | 'radar' | 'prism' | 'loop';
@@ -308,6 +326,46 @@ export const ONE_CLICK_PRESETS: OneClickPreset[] = [
     topicEnglish: 'Why top CEOs refuse to check their phone for 60 minutes',
     palette: ['#fbbf24', '#10b981', '#020617'],
   },
+  {
+    id: 'fin-credit-trap',
+    category: 'Billionaire Habits',
+    labelHebrew: 'מלכודת כרטיס האשראי הסמויה',
+    topicEnglish: 'The hidden credit card rule that quietly keeps people broke',
+    palette: ['#10b981', '#fbbf24', '#020617'],
+    rpmTier: 'high-rpm',
+  },
+  {
+    id: 'fin-24h-money',
+    category: 'Billionaire Habits',
+    labelHebrew: 'חוק 24 השעות לחיסכון חכם',
+    topicEnglish: 'The 24-hour smart money habit that doubles your savings fast',
+    palette: ['#34d399', '#facc15', '#042f2e'],
+    rpmTier: 'high-rpm',
+  },
+  {
+    id: 'ai-prompt-rule',
+    category: 'AI and Tech',
+    labelHebrew: 'טריק ה-AI שחוסך 10 שעות בשבוע',
+    topicEnglish: 'The 3-word AI prompt trick that saves 10 hours every week',
+    palette: ['#06b6d4', '#10b981', '#020617'],
+    rpmTier: 'high-rpm',
+  },
+  {
+    id: 'ai-second-brain',
+    category: 'AI and Tech',
+    labelHebrew: 'להפוך AI לצוות פרודוקטיביות 24/7',
+    topicEnglish: 'How top builders turn AI tools into a 24/7 productivity team',
+    palette: ['#38bdf8', '#a855f7', '#020617'],
+    rpmTier: 'high-rpm',
+  },
+  {
+    id: 'focus-90min-rule',
+    category: 'Psychology Facts',
+    labelHebrew: 'כלל 90 הדקות של מדע הריכוז',
+    topicEnglish: 'The 90-minute focus science rule that triples deep work output',
+    palette: ['#f59e0b', '#06b6d4', '#020617'],
+    rpmTier: 'high-rpm',
+  },
 ];
 
 const POWER_WORDS = new Set([
@@ -538,6 +596,11 @@ export function buildSmartFallbackShort(
     'space-diamond-rain': ['blue planet space', 'diamond crystal macro', 'lightning storm clouds', 'spiral galaxy nebula', 'night sky telescope'],
     'body-heart-signal': ['runner track sunrise', 'red neon pulse', 'human hand wrist', 'modern medical lab', 'blue ocean sunrise'],
     'bill-morning-phone': ['smartphone desk morning', 'coffee cup sunlight', 'open notebook pen', 'manhattan skyline sunrise', 'luxury wristwatch macro'],
+    'fin-credit-trap': ['credit card macro', 'modern desk laptop', 'glowing smartphone screen', 'manhattan skyline night', 'wall clock closeup'],
+    'fin-24h-money': ['credit card macro', 'open notebook coffee', 'luxury wristwatch macro', 'modern glass office', 'city skyline dusk'],
+    'ai-prompt-rule': ['modern desk laptop', 'glowing smartphone screen', 'neon coding desk', 'server room blue', 'wall clock closeup'],
+    'ai-second-brain': ['modern desk laptop', 'microchip circuit macro', 'glowing smartphone screen', 'minimalist desk lamp', 'fiber optic light'],
+    'focus-90min-rule': ['library study desk', 'wall clock closeup', 'modern desk laptop', 'coffee cup sunlight', 'quiet library lamp'],
   };
 
   const categorySearchQueries: Record<ViralCategory, [string, string, string, string, string]> = {

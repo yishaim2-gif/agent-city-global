@@ -53,6 +53,7 @@ import {
   classifyImageQuality,
   findDuplicateSceneNumbers,
   generateOneClickShort,
+  getCategoryRpmTier,
   getRandomPreset,
   ONE_CLICK_PRESETS,
   recalculateShortData,
@@ -3013,13 +3014,22 @@ export function OneClickShortStudio() {
                       ttsArrayBufferRef.current = null;
                     }
                   }}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100'
                       : 'border-white/10 bg-slate-950/60 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
                   }`}
                 >
-                  {cat}
+                  <span>{cat}</span>
+                  <span
+                    className={`rounded px-1 py-0.5 text-[8px] font-bold ${
+                      getCategoryRpmTier(cat).tier === 'high-rpm'
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'bg-purple-500/20 text-purple-200'
+                    }`}
+                  >
+                    {getCategoryRpmTier(cat).label}
+                  </span>
                 </button>
               );
             })}
@@ -3029,6 +3039,7 @@ export function OneClickShortStudio() {
             {categoryPresets.map((preset) => {
               const active =
                 topicInput.trim().toLowerCase() === preset.topicEnglish.toLowerCase();
+              const rpm = getCategoryRpmTier(preset.category, preset);
               return (
                 <button
                   key={preset.id}
@@ -3045,13 +3056,23 @@ export function OneClickShortStudio() {
                     setEditingSceneNumber(null);
                     ttsArrayBufferRef.current = null;
                   }}
-                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'border-cyan-400/60 bg-cyan-500/18 text-cyan-100'
                       : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
                   }`}
                 >
-                  {preset.labelHebrew}
+                  <span>{preset.labelHebrew}</span>
+                  <span
+                    dir="ltr"
+                    className={`rounded-full px-1.5 py-0.5 text-[8px] font-bold ${
+                      rpm.tier === 'high-rpm'
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'bg-purple-500/20 text-purple-200'
+                    }`}
+                  >
+                    {rpm.label}
+                  </span>
                 </button>
               );
             })}
