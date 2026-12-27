@@ -69,6 +69,7 @@ import {
 import {
   deleteRecentShort,
   loadRecentShorts,
+  toggleRecentPlatform,
   upsertRecentShort,
   type SavedShortEntry,
 } from '@/lib/recent-shorts';
@@ -344,6 +345,7 @@ export function OneClickShortStudio() {
   const [queueCategoryFilter, setQueueCategoryFilter] = useState<string>('ALL');
   const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
+  const [seoPlatform, setSeoPlatform] = useState<'youtube' | 'tiktok' | 'reels'>('youtube');
 
   const [channelWatermark, setChannelWatermark] = useState<string>('');
   const [showWatermark, setShowWatermark] = useState<boolean>(true);
@@ -1507,6 +1509,13 @@ export function OneClickShortStudio() {
     setRecentShorts((prev) => deleteRecentShort(prev, id));
   }, []);
 
+  const handleToggleRecentPlatform = useCallback(
+    (id: string, platform: 'youtube' | 'tiktok' | 'reels') => {
+      setRecentShorts((prev) => toggleRecentPlatform(prev, id, platform));
+    },
+    []
+  );
+
   const handleSurpriseMe = useCallback(() => {
     const preset = getRandomPreset(topicInput);
     setSelectedCategory(preset.category);
@@ -2435,6 +2444,47 @@ export function OneClickShortStudio() {
     effectiveYoutubeDescription,
     effectiveYoutubeTitle,
     pinnedCommentCta,
+    shortData.youtubeHashtags,
+  ]);
+
+  const tiktokPack = useMemo(() => {
+    const cleanBase = effectiveYoutubeTitle.replace(/#shorts/gi, '').trim();
+    const shortCaption =
+      cleanBase.length > 110 ? `${cleanBase.slice(0, 107).trim()}...` : cleanBase;
+    const catTag = `#${shortData.category.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'facts'}`;
+    const baseTags = shortData.youtubeHashtags
+      .map((h) => h.trim())
+      .filter((h) => h && h.toLowerCase() !== '#shorts');
+    const hashtags = Array.from(
+      new Set(['#fyp', '#foryou', '#learnontiktok', '#viral', catTag, ...baseTags])
+    ).slice(0, 6);
+    const cleanLink = affiliateLink.trim();
+    const affLine = cleanLink ? `\n🔗 Check link in bio: ${cleanLink}` : '';
+    const copyText = `${shortCaption}${affLine}\n\n${hashtags.join(' ')}`;
+    return { title: shortCaption, hashtags, copyText };
+  }, [affiliateLink, effectiveYoutubeTitle, shortData.category, shortData.youtubeHashtags]);
+
+  const reelsPack = useMemo(() => {
+    const cleanBase = effectiveYoutubeTitle.replace(/#shorts/gi, '').trim();
+    const hook = (shortData.hookEnglish || shortData.scenes[0]?.text || '').trim();
+    const catTag = `#${shortData.category.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'facts'}`;
+    const baseTags = shortData.youtubeHashtags
+      .map((h) => h.trim())
+      .filter((h) => h && h.toLowerCase() !== '#shorts');
+    const hashtags = Array.from(
+      new Set(['#reels', '#reelsinstagram', '#explorepage', '#didyouknow', '#viral', catTag, ...baseTags])
+    ).slice(0, 8);
+    const cleanLink = affiliateLink.trim();
+    const affLine = cleanLink ? `\n🔗 Grab the link in bio: ${cleanLink}` : '';
+    const caption = `${cleanBase}\n\n${hook}\nSave this for later & send to a friend!${affLine}`;
+    const copyText = `${caption}\n\n${hashtags.join(' ')}`;
+    return { title: cleanBase, caption, hashtags, copyText };
+  }, [
+    affiliateLink,
+    effectiveYoutubeTitle,
+    shortData.category,
+    shortData.hookEnglish,
+    shortData.scenes,
     shortData.youtubeHashtags,
   ]);
 
@@ -4242,35 +4292,113 @@ export function OneClickShortStudio() {
             </div>
           )}
 
-          {/* TAB 4: YOUTUBE SHORTS UPLOAD & SRT */}
+          {/* TAB 4: MULTI-PLATFORM UPLOAD & SEO (YouTube Shorts | TikTok | Instagram Reels) */}
           {activeTab === 'export' && (
             <div className="rounded-xl border border-rose-400/25 bg-rose-500/6 p-4 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Video className="h-4 w-4 text-rose-400" />
                   <h3 className="text-sm font-bold text-white">
-                    חבילת העלאה ו-SEO ל-YouTube Shorts
+                    חבילת פרסום רב-פלטפורמות (3-in-1 SEO Pack)
                   </h3>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <CopyButton
                     text={fullYoutubePackText}
-                    label="העתק את כל חבילת YouTube"
+                    label="העתק YouTube"
+                    size="xs"
+                  />
+                  <CopyButton
+                    text={tiktokPack.copyText}
+                    label="העתק ל-TikTok"
+                    size="xs"
+                  />
+                  <CopyButton
+                    text={reelsPack.copyText}
+                    label="העתק ל-Reels"
                     size="xs"
                   />
                   <button
                     type="button"
                     id="download-srt-tab-btn"
                     onClick={handleDownloadSrt}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
                   >
                     <FileText className="h-3.5 w-3.5" />
-                    <span>הורד כתוביות .SRT</span>
+                    <span>.SRT</span>
                   </button>
                 </div>
               </div>
 
-              <div className="space-y-2.5">
+              {/* Platform Tab Switcher */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1">
+                {(
+                  [
+                    { id: 'youtube', label: 'YouTube Shorts', activeCls: 'bg-rose-500/25 text-rose-100 border-rose-400/50' },
+                    { id: 'tiktok', label: 'TikTok', activeCls: 'bg-cyan-500/25 text-cyan-100 border-cyan-400/50' },
+                    { id: 'reels', label: 'Instagram Reels', activeCls: 'bg-purple-500/25 text-purple-100 border-purple-400/50' },
+                  ] as const
+                ).map((p) => {
+                  const active = seoPlatform === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      id={`seo-platform-${p.id}-btn`}
+                      onClick={() => setSeoPlatform(p.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
+                        active
+                          ? p.activeCls
+                          : 'border-transparent text-zinc-400 hover:bg-white/5 hover:text-zinc-100'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {seoPlatform === 'tiktok' && (
+                <div className="space-y-2.5 rounded-xl border border-cyan-400/25 bg-cyan-500/8 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-cyan-200">
+                      מותאם ל-TikTok (כיתוב קצר + האשטאגים ממוקדים)
+                    </span>
+                    <CopyButton text={tiktokPack.copyText} label="העתק הכל ל-TikTok" size="xs" />
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/75 p-3">
+                    <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-100">
+                      {tiktokPack.copyText}
+                    </p>
+                  </div>
+                  <p className="text-[10px] text-zinc-400">
+                    אורך כיתוב מותאם ({tiktokPack.title.length}/110 תווים) · {tiktokPack.hashtags.length} האשטאגים
+                    {affiliateLink.trim() ? ' · כולל קישור Affiliate' : ''}
+                  </p>
+                </div>
+              )}
+
+              {seoPlatform === 'reels' && (
+                <div className="space-y-2.5 rounded-xl border border-purple-400/25 bg-purple-500/8 p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-purple-200">
+                      מותאם ל-Instagram Reels (Hook + קריאה לשמירה ושיתוף)
+                    </span>
+                    <CopyButton text={reelsPack.copyText} label="העתק הכל ל-Reels" size="xs" />
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-slate-950/75 p-3">
+                    <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-100">
+                      {reelsPack.copyText}
+                    </p>
+                  </div>
+                  <p className="text-[10px] text-zinc-400">
+                    {reelsPack.hashtags.length} האשטאגים רלוונטיים · קריאה לשמירה ושיתוף
+                    {affiliateLink.trim() ? ' · כולל קישור Affiliate' : ''}
+                  </p>
+                </div>
+              )}
+
+              <div className={seoPlatform === 'youtube' ? 'space-y-2.5' : 'hidden'}>
                 <div className="rounded-lg border border-white/8 bg-black/35 p-3 space-y-2">
                   <span className="block text-[10px] font-semibold text-amber-200">
                     3 כותרות חלופיות לניסוי CTR (EN)
@@ -5158,6 +5286,41 @@ export function OneClickShortStudio() {
                     <p className="mt-0.5 text-[10px] text-zinc-500">
                       {entry.voice} · {entry.musicMood} · {entry.captionStyle} · {entry.narrationSpeed}x
                     </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRecentPlatform(entry.id, 'youtube')}
+                        className={`rounded-full border px-2 py-0.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                          entry.uploadedYouTube
+                            ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                            : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {entry.uploadedYouTube ? '✓ ' : ''}יוטיוב
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRecentPlatform(entry.id, 'tiktok')}
+                        className={`rounded-full border px-2 py-0.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                          entry.uploadedTikTok
+                            ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
+                            : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {entry.uploadedTikTok ? '✓ ' : ''}TikTok
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRecentPlatform(entry.id, 'reels')}
+                        className={`rounded-full border px-2 py-0.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                          entry.uploadedReels
+                            ? 'border-purple-400/50 bg-purple-500/20 text-purple-200'
+                            : 'border-white/10 bg-white/5 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {entry.uploadedReels ? '✓ ' : ''}Reels
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-1.5 border-t border-white/8 pt-2">

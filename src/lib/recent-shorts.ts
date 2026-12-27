@@ -13,6 +13,9 @@ export interface SavedShortEntry {
   musicVolume: number;
   voiceVolume: number;
   sfxEnabled: boolean;
+  uploadedYouTube?: boolean;
+  uploadedTikTok?: boolean;
+  uploadedReels?: boolean;
 }
 
 const STORAGE_KEY = 'agent_city_recent_shorts_v1';
@@ -58,6 +61,21 @@ export function deleteRecentShort(
   id: string
 ): SavedShortEntry[] {
   const next = entries.filter((e) => e.id !== id);
+  saveRecentShorts(next);
+  return next;
+}
+
+export function toggleRecentPlatform(
+  entries: SavedShortEntry[],
+  id: string,
+  platform: 'youtube' | 'tiktok' | 'reels'
+): SavedShortEntry[] {
+  const next = entries.map((e) => {
+    if (e.id !== id) return e;
+    if (platform === 'youtube') return { ...e, uploadedYouTube: !e.uploadedYouTube };
+    if (platform === 'tiktok') return { ...e, uploadedTikTok: !e.uploadedTikTok };
+    return { ...e, uploadedReels: !e.uploadedReels };
+  });
   saveRecentShorts(next);
   return next;
 }
