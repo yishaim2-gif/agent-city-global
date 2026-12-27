@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Copy,
   Download,
@@ -18,6 +19,7 @@ import {
   Music,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Shuffle,
   SlidersHorizontal,
@@ -102,6 +104,36 @@ const VOICES = [
 ] as const;
 
 type VoiceId = (typeof VOICES)[number]['id'];
+
+const VISUAL_STYLES = [
+  {
+    id: 'Cinematic Realism',
+    label: 'Cinematic Realism',
+    labelHe: 'ריאליזם קולנועי',
+  },
+  {
+    id: '3D Unreal Render',
+    label: '3D Unreal Render',
+    labelHe: 'תלת-ממד Unreal',
+  },
+  {
+    id: 'Dark Thriller Noir',
+    label: 'Dark Thriller Noir',
+    labelHe: 'מותחן נואר אפל',
+  },
+  {
+    id: 'Sci-Fi Neon',
+    label: 'Sci-Fi Neon',
+    labelHe: 'מד״ב ניאון',
+  },
+  {
+    id: 'Dramatic Documentary',
+    label: 'Dramatic Documentary',
+    labelHe: 'דוקומנטרי דרמטי',
+  },
+] as const;
+
+type VisualStyleId = (typeof VISUAL_STYLES)[number]['id'];
 
 function normalizeVoicePersona(raw: string): VoiceId {
   if (raw === 'deep' || raw === 'energetic' || raw === 'british' || raw === 'calm') {
@@ -203,6 +235,11 @@ export function OneClickShortStudio() {
   const [exportStatus, setExportStatus] = useState<string | null>(null);
   const [lastExportMeta, setLastExportMeta] = useState<ExportMeta | null>(null);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [visualStyle, setVisualStyle] = useState<VisualStyleId>('Cinematic Realism');
+  const [sceneImageSources, setSceneImageSources] = useState<Record<number, string>>({});
+  const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
+  const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
+  const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
   const [regeneratingScenes, setRegeneratingScenes] = useState<Record<number, boolean>>({});
 
@@ -373,17 +410,25 @@ export function OneClickShortStudio() {
     async (
       scene: ShortScene,
       category: ViralCategory,
-      seed?: string
+      seed?: string,
+      overrideStyle?: VisualStyleId,
+      overridePrompt?: string
     ): Promise<boolean> => {
-      const prompt = scene.visualPrompt?.trim() || `${scene.text}, cinematic photo, no text`;
+      const prompt =
+        overridePrompt?.trim() ||
+        scene.visualPrompt?.trim() ||
+        `${scene.text}, cinematic photo, no text`;
+      const effectiveStyle = overrideStyle ?? visualStyle;
       const effectiveSeed = seed ?? `${Date.now()}-${scene.sceneNumber}`;
       try {
         const res = await fetch(
           `/api/scene-image?prompt=${encodeURIComponent(prompt)}&category=${encodeURIComponent(
             category
-          )}&seed=${encodeURIComponent(effectiveSeed)}`
+          )}&style=${encodeURIComponent(effectiveStyle)}&seed=${encodeURIComponent(effectiveSeed)}`
         );
         if (!res.ok) return false;
+        const sourceHeader = res.headers.get('X-Image-Source') || 'Photo';
+        const cacheHeader = res.headers.get('X-Image-Cache');
         const blob = await res.blob();
         if (!blob.type.startsWith('image/') || blob.size < 4000) return false;
 
@@ -405,44 +450,56 @@ export function OneClickShortStudio() {
           return { ...prev, [scene.sceneNumber]: url };
         });
         setSceneBgImages((prev) => ({ ...prev, [scene.sceneNumber]: loaded }));
+        setSceneImageSources((prev) => ({
+          ...prev,
+          [scene.sceneNumber]: cacheHeader === 'HIT' ? `${sourceHeader} (Cache)` : sourceHeader,
+        }));
         return true;
       } catch {
         return false;
       }
     },
-    []
+    [visualStyle]
   );
 
   const fetchAllSceneImages = useCallback(
-    async (data: OneClickShortData) => {
+    async (data: OneClickShortData, overrideStyle?: VisualStyleId) => {
       const total = data.scenes.length;
       if (total === 0) return;
       let done = 0;
-      setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total}...`);
+      const styleToUse = overrideStyle ?? visualStyle;
+      setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total} (${styleToUse})...`);
       const batchSeed = String(Date.now());
 
       await Promise.all(
         data.scenes.map(async (scene) => {
-          await fetchSingleSceneImage(scene, data.category, `${batchSeed}-${scene.sceneNumber}`);
+          await fetchSingleSceneImage(
+            scene,
+            data.category,
+            `${batchSeed}-${scene.sceneNumber}`,
+            styleToUse
+          );
           done += 1;
           setImageLoadStatus(`טוען תמונות לסצנות ${done} מתוך ${total}...`);
         })
       );
 
-      setImageLoadStatus(`כל ${total} התמונות מוכנות (9:16 + Ken Burns)`);
+      setImageLoadStatus(`כל ${total} התמונות מוכנות (${styleToUse})`);
     },
-    [fetchSingleSceneImage]
+    [fetchSingleSceneImage, visualStyle]
   );
 
   const handleRegenerateSceneImage = useCallback(
-    async (sceneNumber: number) => {
+    async (sceneNumber: number, overridePrompt?: string) => {
       const scene = shortData.scenes.find((s) => s.sceneNumber === sceneNumber);
       if (!scene) return;
       setRegeneratingScenes((prev) => ({ ...prev, [sceneNumber]: true }));
       const ok = await fetchSingleSceneImage(
         scene,
         shortData.category,
-        `${Date.now()}-${Math.floor(Math.random() * 99999)}`
+        `${Date.now()}-${Math.floor(Math.random() * 99999)}`,
+        visualStyle,
+        overridePrompt
       );
       setRegeneratingScenes((prev) => ({ ...prev, [sceneNumber]: false }));
       if (ok) {
@@ -451,7 +508,34 @@ export function OneClickShortStudio() {
         setImageLoadStatus(`לא ניתן להחליף את תמונת סצנה ${sceneNumber} כרגע`);
       }
     },
-    [fetchSingleSceneImage, shortData.category, shortData.scenes]
+    [fetchSingleSceneImage, shortData.category, shortData.scenes, visualStyle]
+  );
+
+  const handleRegenerateAllImages = useCallback(
+    async (overrideStyle?: VisualStyleId) => {
+      setIsRegeneratingAll(true);
+      await fetchAllSceneImages(shortData, overrideStyle ?? visualStyle);
+      setIsRegeneratingAll(false);
+    },
+    [fetchAllSceneImages, shortData, visualStyle]
+  );
+
+  const handleSaveScenePrompt = useCallback(
+    async (sceneNumber: number, regenerateNow: boolean) => {
+      const cleaned = promptDraft.trim();
+      if (!cleaned) return;
+      setShortData((prev) => ({
+        ...prev,
+        scenes: prev.scenes.map((s) =>
+          s.sceneNumber === sceneNumber ? { ...s, visualPrompt: cleaned } : s
+        ),
+      }));
+      setEditingPromptScene(null);
+      if (regenerateNow) {
+        await handleRegenerateSceneImage(sceneNumber, cleaned);
+      }
+    },
+    [handleRegenerateSceneImage, promptDraft]
   );
 
   const fetchTtsBuffer = useCallback(
@@ -1466,6 +1550,173 @@ export function OneClickShortStudio() {
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* VISUAL STYLE SELECTOR & 5-SCENE STORYBOARD STRIP */}
+      <div className="mt-5 rounded-2xl border border-white/10 bg-slate-950/75 p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span>סגנון ויזואלי וסטוריבורד (5 סצנות)</span>
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {VISUAL_STYLES.map((st) => {
+                const active = visualStyle === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    disabled={isGenerating || isExporting || isRegeneratingAll}
+                    onClick={() => setVisualStyle(st.id)}
+                    title={st.label}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 shadow-sm shadow-amber-500/10'
+                        : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {st.labelHe}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isGenerating || isExporting || isRegeneratingAll}
+            onClick={() => void handleRegenerateAllImages()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer transition-colors"
+          >
+            {isRegeneratingAll ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            <span>{isRegeneratingAll ? 'מחליף תמונות...' : 'החלף את כל התמונות'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {shortData.scenes.map((scene) => {
+            const imgUrl = sceneBgUrls[scene.sceneNumber] || globalBgUrl;
+            const sourceTag = sceneImageSources[scene.sceneNumber];
+            const isBusy = Boolean(regeneratingScenes[scene.sceneNumber]) || isRegeneratingAll;
+            const scaledDur = (scene.durationSec / narrationSpeed).toFixed(1);
+            const isEditingThisPrompt = editingPromptScene === scene.sceneNumber;
+
+            return (
+              <div
+                key={scene.sceneNumber}
+                className="group relative flex flex-col overflow-hidden rounded-xl border border-white/10 bg-zinc-900/70"
+              >
+                <div className="relative aspect-[9/16] w-full overflow-hidden bg-slate-900">
+                  {imgUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={imgUrl}
+                      alt={`Scene ${scene.sceneNumber}`}
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-slate-900 to-slate-950 p-2 text-center">
+                      <ImagePlus className="h-5 w-5 text-zinc-600" />
+                      <span className="text-[10px] text-zinc-500">ממתין לתמונה</span>
+                    </div>
+                  )}
+
+                  {isBusy && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/65 backdrop-blur-[2px]">
+                      <Loader2 className="h-5 w-5 animate-spin text-amber-300" />
+                    </div>
+                  )}
+
+                  <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-1 bg-gradient-to-b from-black/75 to-transparent p-1.5">
+                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                      #{scene.sceneNumber}
+                    </span>
+                    <span className="rounded bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">
+                      {scaledDur}s
+                    </span>
+                  </div>
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-1.5 pt-5">
+                    {sourceTag ? (
+                      <span
+                        dir="ltr"
+                        className="inline-block max-w-full truncate rounded border border-emerald-400/30 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-200"
+                      >
+                        {sourceTag}
+                      </span>
+                    ) : (
+                      <span className="inline-block rounded border border-white/15 bg-black/50 px-1.5 py-0.5 text-[9px] text-zinc-300">
+                        {scene.label}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {isEditingThisPrompt ? (
+                  <div className="space-y-1.5 border-t border-white/10 bg-slate-950/90 p-2">
+                    <textarea
+                      dir="ltr"
+                      rows={3}
+                      value={promptDraft}
+                      onChange={(e) => setPromptDraft(e.target.value)}
+                      placeholder="Describe scene visuals in English (no text)"
+                      className="w-full resize-none rounded-md border border-amber-400/40 bg-slate-900 p-1.5 text-left text-[10px] text-white placeholder:text-zinc-500 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveScenePrompt(scene.sceneNumber, true)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-amber-400 px-1.5 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>שמור וטען</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingPromptScene(null)}
+                        className="rounded border border-white/15 px-1.5 py-1 text-[10px] text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1 border-t border-white/10 bg-slate-950/70 p-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy || isExporting}
+                      onClick={() => void handleRegenerateSceneImage(scene.sceneNumber)}
+                      title="החלף תמונה"
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-amber-400/30 bg-amber-500/12 px-1.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/22 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>החלף</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || isExporting}
+                      onClick={() => {
+                        setEditingPromptScene(scene.sceneNumber);
+                        setPromptDraft(
+                          scene.visualPrompt || `${scene.text}, cinematic photo, no text`
+                        );
+                      }}
+                      title="ערוך תיאור תמונה (visualPrompt)"
+                      className="inline-flex items-center justify-center rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[10px] text-zinc-300 hover:border-cyan-400/40 hover:text-cyan-200 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
