@@ -590,6 +590,40 @@ function splitWordsIntoNaturalChunks<T extends { word: string }>(words: T[]): T[
   return chunks;
 }
 
+function normalizeCaptionSpacing(text: string): string {
+  return text
+    // Ensure a space after ., ,, ?, !, ;, : when directly followed by a letter (preserves decimals like 3.14)
+    .replace(/([.,?!;:])([A-Za-z])/g, '$1 $2')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function expandGluedCaptionTokens<T extends { word: string; startSec: number; endSec: number; isPowerWord?: boolean }>(
+  words: T[]
+): T[] {
+  const expanded: T[] = [];
+  for (const w of words) {
+    const normalized = normalizeCaptionSpacing(w.word);
+    if (!normalized) continue;
+    const parts = normalized.split(' ').filter(Boolean);
+    if (parts.length <= 1) {
+      expanded.push({ ...w, word: parts[0] ?? normalized });
+    } else {
+      const span = Math.max(0.05, w.endSec - w.startSec);
+      const partDur = span / parts.length;
+      parts.forEach((part, idx) => {
+        expanded.push({
+          ...w,
+          word: part,
+          startSec: w.startSec + idx * partDur,
+          endSec: w.startSec + (idx + 1) * partDur,
+        });
+      });
+    }
+  }
+  return expanded;
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
@@ -597,7 +631,9 @@ function drawCaptions(
   timeSec: number,
   style: CaptionStyleId
 ) {
-  const rawSceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
+  const rawSceneWords = expandGluedCaptionTokens(
+    short.words.filter((w) => w.sceneNumber === scene.sceneNumber)
+  );
   if (rawSceneWords.length === 0) return;
 
   // Enforce strict LTR so English trailing punctuation (., ?, !, ...) never flips left
@@ -653,19 +689,21 @@ function drawCaptions(
   const lines: Array<typeof sceneWords> = [];
   let currentLine: typeof sceneWords = [];
   let currentWidth = 0;
-  const spaceW = ctx.measureText(' ').width;
+  const rawSpaceW = ctx.measureText(' ').width;
+  // Minimum safe horizontal spacing between tokens (spaceWidth * 1.15) with stroke clearance
+  const wordGap = Math.max(rawSpaceW * 1.15, fontSize * 0.36);
 
   for (const w of sceneWords) {
     const displayWord =
       style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word;
     const wWidth = ctx.measureText(displayWord).width;
-    if (currentLine.length > 0 && currentWidth + spaceW + wWidth > maxWidth) {
+    if (currentLine.length > 0 && currentWidth + wordGap + wWidth > maxWidth) {
       lines.push(currentLine);
       currentLine = [w];
       currentWidth = wWidth;
     } else {
       currentLine.push(w);
-      currentWidth += (currentLine.length > 1 ? spaceW : 0) + wWidth;
+      currentWidth += (currentLine.length > 1 ? wordGap : 0) + wWidth;
     }
   }
   if (currentLine.length > 0) lines.push(currentLine);
@@ -721,16 +759,7 @@ function drawCaptions(
   }
 
   lines.forEach((line, lineIdx) => {
-    const lineText = line
-      .map((w) =>
-        style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word
-      )
-      .join(' ');
-    const totalLineWidth = ctx.measureText(lineText).width;
-    let cursorX = centerX - totalLineWidth / 2;
-    const y = startY + lineIdx * lineHeight;
-
-    for (const w of line) {
+    const tokenMetrics = line.map((w) => {
       const displayWord =
         style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word;
       const wWidth = ctx.measureText(displayWord).width;
@@ -741,14 +770,26 @@ function drawCaptions(
         ? Math.min(1, Math.max(0, (timeSec - w.startSec) / Math.max(0.08, w.endSec - w.startSec)))
         : 0;
       const popScale = isActive ? elasticPopScale(wordProgress) : 1;
+      // Symmetric horizontal padding for scaled active word so long words never overlap neighbors
+      const extraPad = isActive ? Math.max(0, (popScale - 1) * wWidth * 0.52) : 0;
+      return { displayWord, wWidth, isActive, isSpoken, isKeyword, popScale, extraPad };
+    });
+
+    const totalLineWidth =
+      tokenMetrics.reduce((sum, m) => sum + m.wWidth + m.extraPad * 2, 0) +
+      wordGap * Math.max(0, tokenMetrics.length - 1);
+    let cursorX = centerX - totalLineWidth / 2;
+    const y = startY + lineIdx * lineHeight;
+
+    for (const m of tokenMetrics) {
+      const { displayWord, wWidth, isActive, isSpoken, isKeyword, popScale, extraPad } = m;
+      const wordCenterX = cursorX + extraPad + wWidth / 2;
 
       if (style === 'capcut') {
         ctx.save();
-        const wordCenterX = cursorX + wWidth / 2;
+        ctx.translate(wordCenterX, y);
         if (isActive) {
-          ctx.translate(wordCenterX, y);
           ctx.scale(popScale, popScale);
-          ctx.translate(-wordCenterX, -y);
 
           const pillColor = isKeyword ? '#ef4444' : scene.accentHex || '#facc15';
           const padX = 18;
@@ -758,8 +799,8 @@ function drawCaptions(
           ctx.fillStyle = pillColor;
           ctx.beginPath();
           ctx.roundRect(
-            cursorX - padX,
-            y - fontSize * 0.54 - padY * 0.35,
+            -wWidth / 2 - padX,
+            -fontSize * 0.54 - padY * 0.35,
             wWidth + padX * 2,
             fontSize * 1.08 + padY * 0.7,
             20
@@ -767,35 +808,33 @@ function drawCaptions(
           ctx.fill();
           ctx.shadowBlur = 0;
 
-          ctx.textAlign = 'left';
+          ctx.textAlign = 'center';
           ctx.fillStyle = isKeyword ? '#ffffff' : '#020617';
-          ctx.fillText(displayWord, cursorX, y);
+          ctx.fillText(displayWord, 0, 0);
         } else {
-          ctx.textAlign = 'left';
+          ctx.textAlign = 'center';
           ctx.lineJoin = 'round';
           ctx.shadowColor = 'rgba(0,0,0,0.9)';
           ctx.shadowBlur = 10;
           ctx.shadowOffsetY = 4;
           ctx.lineWidth = 12;
           ctx.strokeStyle = '#000000';
-          ctx.strokeText(displayWord, cursorX, y);
+          ctx.strokeText(displayWord, 0, 0);
           ctx.fillStyle = isKeyword
             ? '#facc15'
             : isSpoken
               ? '#ffffff'
               : 'rgba(255,255,255,0.72)';
-          ctx.fillText(displayWord, cursorX, y);
+          ctx.fillText(displayWord, 0, 0);
         }
         ctx.restore();
       } else if (style === 'hormozi') {
         ctx.save();
-        const wordCenterX = cursorX + wWidth / 2;
+        ctx.translate(wordCenterX, y);
         if (isActive) {
-          ctx.translate(wordCenterX, y);
           ctx.scale(popScale, popScale);
-          ctx.translate(-wordCenterX, -y);
         }
-        ctx.textAlign = 'left';
+        ctx.textAlign = 'center';
         ctx.lineJoin = 'round';
         ctx.miterLimit = 2;
         ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
@@ -804,7 +843,7 @@ function drawCaptions(
         ctx.shadowOffsetY = 6;
         ctx.lineWidth = isKeyword ? 16 : 14;
         ctx.strokeStyle = '#000000';
-        ctx.strokeText(displayWord, cursorX, y);
+        ctx.strokeText(displayWord, 0, 0);
         ctx.fillStyle = isActive
           ? isKeyword
             ? '#22d3ee'
@@ -814,17 +853,15 @@ function drawCaptions(
             : isSpoken
               ? '#ffffff'
               : 'rgba(255,255,255,0.76)';
-        ctx.fillText(displayWord, cursorX, y);
+        ctx.fillText(displayWord, 0, 0);
         ctx.restore();
       } else if (style === 'neon') {
         ctx.save();
-        ctx.textAlign = 'left';
+        ctx.translate(wordCenterX, y);
+        ctx.textAlign = 'center';
         ctx.lineJoin = 'round';
         if (isActive) {
-          const wordCenterX = cursorX + wWidth / 2;
-          ctx.translate(wordCenterX, y);
           ctx.scale(popScale, popScale);
-          ctx.translate(-wordCenterX, -y);
 
           const activeAccent = isKeyword ? '#22d3ee' : scene.accentHex;
           ctx.shadowColor = activeAccent;
@@ -833,40 +870,41 @@ function drawCaptions(
           ctx.strokeStyle = activeAccent;
           ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.roundRect(cursorX - 14, y - fontSize * 0.62, wWidth + 28, fontSize * 1.24, 18);
+          ctx.roundRect(-wWidth / 2 - 14, -fontSize * 0.62, wWidth + 28, fontSize * 1.24, 18);
           ctx.fill();
           ctx.stroke();
 
           ctx.lineWidth = 10;
           ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-          ctx.strokeText(displayWord, cursorX, y);
+          ctx.strokeText(displayWord, 0, 0);
           ctx.fillStyle = isKeyword ? '#fef08a' : '#ffffff';
-          ctx.fillText(displayWord, cursorX, y);
+          ctx.fillText(displayWord, 0, 0);
         } else {
           ctx.shadowColor = isKeyword ? '#22d3ee' : 'rgba(0,0,0,0.92)';
           ctx.shadowBlur = isKeyword ? 20 : 12;
           ctx.lineWidth = isKeyword ? 10 : 8;
           ctx.strokeStyle = '#000000';
-          ctx.strokeText(displayWord, cursorX, y);
+          ctx.strokeText(displayWord, 0, 0);
           ctx.fillStyle = isKeyword
             ? '#22d3ee'
             : isSpoken
               ? '#e0f2fe'
               : 'rgba(255,255,255,0.68)';
-          ctx.fillText(displayWord, cursorX, y);
+          ctx.fillText(displayWord, 0, 0);
         }
         ctx.restore();
       } else {
         // Minimal Glass
         ctx.save();
-        ctx.textAlign = 'left';
+        ctx.translate(wordCenterX, y);
+        ctx.textAlign = 'center';
         ctx.lineJoin = 'round';
         ctx.shadowColor = 'rgba(0,0,0,0.85)';
         ctx.shadowBlur = 8;
         ctx.shadowOffsetY = 3;
         if (isActive) {
           ctx.fillStyle = isKeyword ? '#facc15' : scene.accentHex;
-          ctx.fillRect(cursorX, y + fontSize * 0.48, wWidth, 6);
+          ctx.fillRect(-wWidth / 2, fontSize * 0.48, wWidth, 6);
           ctx.fillStyle = isKeyword ? '#fef08a' : '#ffffff';
         } else {
           ctx.fillStyle = isKeyword
@@ -875,11 +913,11 @@ function drawCaptions(
               ? 'rgba(255,255,255,0.95)'
               : 'rgba(255,255,255,0.58)';
         }
-        ctx.fillText(displayWord, cursorX, y);
+        ctx.fillText(displayWord, 0, 0);
         ctx.restore();
       }
 
-      cursorX += wWidth + spaceW;
+      cursorX += wWidth + extraPad * 2 + wordGap;
     }
   });
 }
