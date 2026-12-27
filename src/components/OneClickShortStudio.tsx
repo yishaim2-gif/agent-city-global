@@ -2489,6 +2489,96 @@ export function OneClickShortStudio() {
     shortData.youtubeHashtags,
   ]);
 
+  const handleDownloadDeliveryBrief = useCallback(() => {
+    const safeSpeed = Math.max(0.5, narrationSpeed || 1.0);
+    let cursor = 0;
+    const scriptLines = shortData.scenes.map((scene) => {
+      const scaledDur = scene.durationSec / safeSpeed;
+      const start = cursor.toFixed(1);
+      cursor += scaledDur;
+      const end = cursor.toFixed(1);
+      return `Scene ${scene.sceneNumber} (${start}s - ${end}s) [${scene.label}]\n${scene.text.trim()}`;
+    });
+
+    const divider = '============================================================';
+    const brief = [
+      divider,
+      'SHORT VIDEO DELIVERY BRIEF',
+      divider,
+      `Title: ${effectiveYoutubeTitle}`,
+      `Topic: ${shortData.topic}`,
+      `Category: ${shortData.category}`,
+      `Estimated Duration: ${Math.round(effectiveDurationSec)}s (${narrationSpeed}x speed)`,
+      seriesPart ? `Series Tag: ${seriesPart}` : null,
+      showWatermark && channelWatermark.trim()
+        ? `Brand / Client: ${channelWatermark.trim()}`
+        : !showWatermark
+          ? 'Branding: Clean White-Label (Watermark Hidden)'
+          : null,
+      affiliateLink.trim() ? `Affiliate / Product Link: ${affiliateLink.trim()}` : null,
+      '',
+      '------------------------------------------------------------',
+      '1. YOUTUBE SHORTS PACK',
+      '------------------------------------------------------------',
+      `Main Title:\n${effectiveYoutubeTitle}`,
+      '',
+      'CTR Alternative Titles:',
+      ...ctrTitles.map((t, idx) => `  Option ${idx + 1}: ${t}`),
+      '',
+      `Description:\n${effectiveYoutubeDescription}`,
+      '',
+      `Hashtags:\n${shortData.youtubeHashtags.join(' ')}`,
+      '',
+      `Pinned Comment:\n${pinnedCommentCta}`,
+      '',
+      '------------------------------------------------------------',
+      '2. TIKTOK PACK',
+      '------------------------------------------------------------',
+      tiktokPack.copyText,
+      '',
+      '------------------------------------------------------------',
+      '3. INSTAGRAM REELS PACK',
+      '------------------------------------------------------------',
+      reelsPack.copyText,
+      '',
+      '------------------------------------------------------------',
+      '4. FULL SCRIPT (5 SCENES)',
+      '------------------------------------------------------------',
+      scriptLines.join('\n\n'),
+      '',
+      divider,
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\n');
+
+    const blob = new Blob([brief], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${getSlug()}-delivery-brief.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExportStatus('חבילת מסירה מלאה (Delivery Brief TXT) הורדה בהצלחה!');
+  }, [
+    affiliateLink,
+    channelWatermark,
+    ctrTitles,
+    effectiveDurationSec,
+    effectiveYoutubeDescription,
+    effectiveYoutubeTitle,
+    getSlug,
+    narrationSpeed,
+    pinnedCommentCta,
+    reelsPack.copyText,
+    seriesPart,
+    shortData.category,
+    shortData.scenes,
+    shortData.topic,
+    shortData.youtubeHashtags,
+    showWatermark,
+    tiktokPack.copyText,
+  ]);
+
   const channelStats = useMemo(() => {
     const exportedCount = dailyQueue.filter(
       (q) => q.status === 'exported' || q.status === 'uploaded'
@@ -4746,6 +4836,17 @@ export function OneClickShortStudio() {
             >
               <FileText className="h-3.5 w-3.5 text-amber-300" />
               <span>הורד כתוביות SRT</span>
+            </button>
+
+            <button
+              type="button"
+              id="download-delivery-brief-btn"
+              disabled={isExporting}
+              onClick={handleDownloadDeliveryBrief}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-2 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/22 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>הורד חבילת מסירה (Delivery Brief TXT)</span>
             </button>
 
             {(isExporting || exportProgress > 0) && (
