@@ -961,6 +961,7 @@ export interface RenderMediaOptions {
   showWaveform?: boolean;
   waveformLevels?: number[] | null;
   showLoopCta?: boolean;
+  seriesPart?: 'Part 1' | 'Part 2' | 'Part 3' | '';
 }
 
 /**
@@ -1320,9 +1321,12 @@ export function drawShortFrame(
   // 6. Optional refined Channel Watermark in top-left safe zone
   drawChannelWatermark(ctx, media?.channelWatermark);
 
+  // 6.2 Optional Series Badge (Part 1 / Part 2 / Part 3) in top-right safe zone
+  drawSeriesBadge(ctx, media?.seriesPart);
+
   // 6.5 Animated scroll-stopping Hook Card during the opening 2.2 seconds
   if (timeSec >= 0 && timeSec < 2.2) {
-    drawAnimatedHookCard(ctx, short, timeSec);
+    drawAnimatedHookCard(ctx, short, timeSec, media?.seriesPart);
   }
 
   // 6.8 Subtle audio-reactive radial gradient glow behind captions (zero CPU blur)
@@ -1459,10 +1463,53 @@ function drawCaptionAudioGlow(
   ctx.restore();
 }
 
+function drawSeriesBadge(
+  ctx: CanvasRenderingContext2D,
+  seriesPart?: 'Part 1' | 'Part 2' | 'Part 3' | ''
+) {
+  const label = seriesPart?.trim().toUpperCase();
+  if (!label) return;
+
+  const montserratStack = resolveCanvasFontFamily('montserrat');
+  ctx.save();
+  ctx.direction = 'ltr';
+  ctx.font = `800 22px ${montserratStack}`;
+  setCanvasLetterSpacing(ctx, '1.2px');
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const padX = 22;
+  const w = Math.max(128, ctx.measureText(label).width + padX * 2);
+  const h = 44;
+  const x = CANVAS_W - 54 - w;
+  const y = 167;
+
+  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+  grad.addColorStop(0, '#facc15');
+  grad.addColorStop(1, '#f97316');
+
+  ctx.shadowColor = 'rgba(249, 115, 22, 0.45)';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, h / 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+  setCanvasLetterSpacing(ctx, '0px');
+  ctx.restore();
+}
+
 function drawAnimatedHookCard(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
-  timeSec: number
+  timeSec: number,
+  seriesPart?: 'Part 1' | 'Part 2' | 'Part 3' | ''
 ) {
   // 180ms bouncy ease-out-back pop-in, smooth 250ms fade + slide-up exit (1.95s -> 2.20s)
   const enterT = Math.min(1, Math.max(0, timeSec / 0.18));
@@ -1530,7 +1577,9 @@ function drawAnimatedHookCard(
   ctx.stroke();
 
   // Bold red-gold alert tag on top border of Hook Card
-  const tagText = `🔥 ${short.category.toUpperCase()}`;
+  const tagText = seriesPart?.trim()
+    ? `🔥 ${short.category.toUpperCase()} · ${seriesPart.trim().toUpperCase()}`
+    : `🔥 ${short.category.toUpperCase()}`;
   ctx.font = `800 22px ${montserratStack}`;
   const tagW = Math.min(cardW - 80, ctx.measureText(tagText).width + 54);
   const tagGrad = ctx.createLinearGradient(-tagW / 2, -cardH / 2 - 22, tagW / 2, -cardH / 2 + 22);

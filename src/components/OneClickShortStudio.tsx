@@ -326,6 +326,9 @@ export function OneClickShortStudio() {
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [showWaveform, setShowWaveform] = useState<boolean>(true);
   const [showLoopCta, setShowLoopCta] = useState<boolean>(true);
+  const [seriesPart, setSeriesPart] = useState<'' | 'Part 1' | 'Part 2' | 'Part 3'>('');
+  const [queueSearch, setQueueSearch] = useState<string>('');
+  const [queueCategoryFilter, setQueueCategoryFilter] = useState<string>('ALL');
   const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
 
@@ -637,8 +640,9 @@ export function OneClickShortStudio() {
       channelWatermark,
       showWaveform,
       showLoopCta,
+      seriesPart,
     }),
-    [globalBgImage, sceneBgImages, channelWatermark, showWaveform, showLoopCta]
+    [globalBgImage, sceneBgImages, channelWatermark, showWaveform, showLoopCta, seriesPart]
   );
 
   const effectiveDurationSec = useMemo(
@@ -2302,15 +2306,23 @@ export function OneClickShortStudio() {
     setExportStatus('חבילת העלאה מלאה הורדה: וידאו + Thumbnail PNG + כתוביות SRT!');
   }, [exportedVideoUrl, getSlug, handleDownloadSrt, handleDownloadThumbnail, lastExportMeta]);
 
+  const effectiveYoutubeTitle = useMemo(() => {
+    const base = shortData.youtubeTitle.trim();
+    if (!seriesPart) return base;
+    if (base.toLowerCase().includes(seriesPart.toLowerCase())) return base;
+    return `${base} (${seriesPart})`;
+  }, [seriesPart, shortData.youtubeTitle]);
+
   const ctrTitles = useMemo(() => {
     const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
     const shortTopic = cleanTopic.length > 52 ? `${cleanTopic.slice(0, 49)}...` : cleanTopic;
+    const partSuffix = seriesPart ? ` (${seriesPart})` : '';
     return [
-      shortData.youtubeTitle,
-      `Nobody Tells You This About ${shortTopic} 😱`,
-      `I Tested ${shortTopic} — Here's The Truth`,
+      effectiveYoutubeTitle,
+      `Nobody Tells You This About ${shortTopic}${partSuffix} 😱`,
+      `I Tested ${shortTopic}${partSuffix} — Here's The Truth`,
     ];
-  }, [shortData.topic, shortData.youtubeTitle]);
+  }, [effectiveYoutubeTitle, seriesPart, shortData.topic]);
 
   const pinnedCommentCta = useMemo(() => {
     const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
@@ -2320,7 +2332,7 @@ export function OneClickShortStudio() {
   const fullYoutubePackText = useMemo(() => {
     const titleBlock = ctrTitles.map((t, i) => `Option ${i + 1}: ${t}`).join('\n');
     return [
-      `TITLE:\n${shortData.youtubeTitle}`,
+      `TITLE:\n${effectiveYoutubeTitle}`,
       `CTR ALTERNATIVES:\n${titleBlock}`,
       `DESCRIPTION:\n${shortData.youtubeDescription}`,
       `HASHTAGS:\n${shortData.youtubeHashtags.join(' ')}`,
@@ -2328,10 +2340,10 @@ export function OneClickShortStudio() {
     ].join('\n\n');
   }, [
     ctrTitles,
+    effectiveYoutubeTitle,
     pinnedCommentCta,
     shortData.youtubeDescription,
     shortData.youtubeHashtags,
-    shortData.youtubeTitle,
   ]);
 
   const channelStats = useMemo(() => {
@@ -2359,6 +2371,55 @@ export function OneClickShortStudio() {
     };
   }, [dailyQueue, recentShorts]);
 
+  const filteredQueue = useMemo(() => {
+    const q = queueSearch.trim().toLowerCase();
+    return dailyQueue.filter((item) => {
+      const catOk =
+        queueCategoryFilter === 'ALL' || item.shortData.category === queueCategoryFilter;
+      if (!catOk) return false;
+      if (!q) return true;
+      return (
+        item.shortData.topic.toLowerCase().includes(q) ||
+        item.shortData.category.toLowerCase().includes(q) ||
+        item.shortData.youtubeTitle.toLowerCase().includes(q)
+      );
+    });
+  }, [dailyQueue, queueCategoryFilter, queueSearch]);
+
+  const queuePlanText = useMemo(() => {
+    if (dailyQueue.length === 0) return '';
+    return dailyQueue
+      .map(
+        (item, idx) =>
+          `${idx + 1}. [${item.shortData.category}] (${item.status}) ${item.shortData.topic}\n   Title: ${item.shortData.youtubeTitle}`
+      )
+      .join('\n\n');
+  }, [dailyQueue]);
+
+  const handleExportQueueJson = useCallback(() => {
+    if (dailyQueue.length === 0) return;
+    const payload = dailyQueue.map((item, idx) => ({
+      order: idx + 1,
+      status: item.status,
+      category: item.shortData.category,
+      topic: item.shortData.topic,
+      youtubeTitle: item.shortData.youtubeTitle,
+      youtubeDescription: item.shortData.youtubeDescription,
+      youtubeHashtags: item.shortData.youtubeHashtags,
+      totalDurationSec: item.shortData.totalDurationSec,
+      createdAt: item.createdAt,
+    }));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `shorts-queue-plan-${dailyQueue.length}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [dailyQueue]);
+
   const persistDailyQueue = useCallback((next: DailyQueueItem[]) => {
     setDailyQueue(next);
     try {
@@ -2368,64 +2429,96 @@ export function OneClickShortStudio() {
     }
   }, []);
 
-  const handlePrepareDailyQueue = useCallback(async () => {
-    if (isPreparingQueue || isGenerating || isExporting) return;
-    setIsPreparingQueue(true);
+  const handlePrepareDailyQueue = useCallback(
+    async (targetSize: 3 | 5 = 3) => {
+      if (isPreparingQueue || isGenerating || isExporting) return;
+      setIsPreparingQueue(true);
 
-    try {
-      const recentTopics = new Set(
-        recentShorts.map((entry) => entry.shortData.topic.trim().toLowerCase())
-      );
-
-      // Shuffle categories so we always get 3 distinct viral categories
-      const shuffledCats = [...VIRAL_CATEGORIES].sort(() => Math.random() - 0.5);
-      const pickedPresets: Array<(typeof ONE_CLICK_PRESETS)[number]> = [];
-
-      for (const cat of shuffledCats) {
-        if (pickedPresets.length >= 3) break;
-        const inCat = ONE_CLICK_PRESETS.filter((p) => p.category === cat);
-        const freshInCat = inCat.filter(
-          (p) => !recentTopics.has(p.topicEnglish.trim().toLowerCase())
+      try {
+        const recentTopics = new Set(
+          recentShorts.map((entry) => entry.shortData.topic.trim().toLowerCase())
         );
-        const pool = freshInCat.length > 0 ? freshInCat : inCat;
-        if (pool.length > 0) {
-          pickedPresets.push(pool[Math.floor(Math.random() * pool.length)]);
+
+        // Shuffle categories so we get distinct viral categories first
+        const shuffledCats = [...VIRAL_CATEGORIES].sort(() => Math.random() - 0.5);
+        const pickedPresets: Array<(typeof ONE_CLICK_PRESETS)[number]> = [];
+        const pickedIds = new Set<string>();
+
+        for (const cat of shuffledCats) {
+          if (pickedPresets.length >= targetSize) break;
+          const inCat = ONE_CLICK_PRESETS.filter(
+            (p) => p.category === cat && !pickedIds.has(p.id)
+          );
+          const freshInCat = inCat.filter(
+            (p) => !recentTopics.has(p.topicEnglish.trim().toLowerCase())
+          );
+          const pool = freshInCat.length > 0 ? freshInCat : inCat;
+          if (pool.length > 0) {
+            const choice = pool[Math.floor(Math.random() * pool.length)];
+            pickedPresets.push(choice);
+            pickedIds.add(choice.id);
+          }
         }
+
+        // Fill any remaining slots if needed without duplicates
+        if (pickedPresets.length < targetSize) {
+          const remaining = ONE_CLICK_PRESETS.filter(
+            (p) =>
+              !pickedIds.has(p.id) &&
+              !recentTopics.has(p.topicEnglish.trim().toLowerCase())
+          );
+          const fallbackPool =
+            remaining.length > 0
+              ? remaining
+              : ONE_CLICK_PRESETS.filter((p) => !pickedIds.has(p.id));
+          for (const preset of fallbackPool.sort(() => Math.random() - 0.5)) {
+            if (pickedPresets.length >= targetSize) break;
+            pickedPresets.push(preset);
+            pickedIds.add(preset.id);
+          }
+        }
+
+        const settings = loadStudioSettings();
+        const generatedList = await Promise.all(
+          pickedPresets.map((preset) =>
+            generateOneClickShort(preset.topicEnglish, preset.category, settings.geminiApiKey)
+          )
+        );
+
+        const nowIso = new Date().toISOString();
+        const queueItems: DailyQueueItem[] = generatedList.map((data, idx) => ({
+          id: `q-${Date.now()}-${idx}`,
+          createdAt: nowIso,
+          status: 'draft',
+          shortData: data,
+        }));
+
+        persistDailyQueue(queueItems);
+        setQueueSearch('');
+        setQueueCategoryFilter('ALL');
+
+        if (queueItems.length > 0) {
+          const first = queueItems[0];
+          setActiveQueueId(first.id);
+          setSelectedCategory(first.shortData.category);
+          setTopicInput(first.shortData.topic);
+          setShortData(first.shortData);
+          setOriginalShortData(first.shortData);
+          setEditingSceneNumber(null);
+          ttsArrayBufferRef.current = null;
+          sceneTtsBuffersRef.current = [];
+          setExportStatus(
+            targetSize === 5
+              ? 'הוכן תור שבועי של 5 סרטונים חדשים מקטגוריות שונות!'
+              : 'הוכן תור יומי של 3 סרטונים חדשים מקטגוריות שונות!'
+          );
+        }
+      } finally {
+        setIsPreparingQueue(false);
       }
-
-      const settings = loadStudioSettings();
-      const generatedList = await Promise.all(
-        pickedPresets.map((preset) =>
-          generateOneClickShort(preset.topicEnglish, preset.category, settings.geminiApiKey)
-        )
-      );
-
-      const nowIso = new Date().toISOString();
-      const queueItems: DailyQueueItem[] = generatedList.map((data, idx) => ({
-        id: `q-${Date.now()}-${idx}`,
-        createdAt: nowIso,
-        status: 'draft',
-        shortData: data,
-      }));
-
-      persistDailyQueue(queueItems);
-
-      if (queueItems.length > 0) {
-        const first = queueItems[0];
-        setActiveQueueId(first.id);
-        setSelectedCategory(first.shortData.category);
-        setTopicInput(first.shortData.topic);
-        setShortData(first.shortData);
-        setOriginalShortData(first.shortData);
-        setEditingSceneNumber(null);
-        ttsArrayBufferRef.current = null;
-        sceneTtsBuffersRef.current = [];
-        setExportStatus('הוכן תור יומי של 3 סרטונים חדשים מקטגוריות שונות!');
-      }
-    } finally {
-      setIsPreparingQueue(false);
-    }
-  }, [isExporting, isGenerating, isPreparingQueue, persistDailyQueue, recentShorts]);
+    },
+    [isExporting, isGenerating, isPreparingQueue, persistDailyQueue, recentShorts]
+  );
 
   const handleLoadQueueItem = useCallback(
     (item: DailyQueueItem) => {
@@ -3558,6 +3651,34 @@ export function OneClickShortStudio() {
                     >
                       Loop CTA: {showLoopCta ? 'פעיל' : 'כבוי'}
                     </button>
+                    <div
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-black/40 px-2 py-0.5"
+                      title="תגית סדרה בפינה העליונה ובכותרת ה-YouTube"
+                    >
+                      <span className="text-[10px] font-semibold text-amber-200">תגית סדרה:</span>
+                      {(
+                        [
+                          { label: 'ללא', value: '' },
+                          { label: 'Part 1', value: 'Part 1' },
+                          { label: 'Part 2', value: 'Part 2' },
+                          { label: 'Part 3', value: 'Part 3' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() => setSeriesPart(opt.value)}
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                            seriesPart === opt.value
+                              ? 'bg-amber-400 text-slate-950'
+                              : 'text-zinc-400 hover:text-zinc-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
@@ -4283,7 +4404,7 @@ export function OneClickShortStudio() {
           <div className="flex flex-wrap items-center gap-2">
             <CalendarDays className="h-4 w-4 text-amber-300" />
             <h3 className="text-sm font-bold text-white">
-              תור יומי של 3 סרטונים מוכנים להעלאה (Batch Shorts Queue)
+              תור יומי / שבועי של סרטונים מוכנים להעלאה (Batch Shorts Queue)
             </h3>
             {dailyQueue.length > 0 && (
               <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
@@ -4293,32 +4414,88 @@ export function OneClickShortStudio() {
             )}
           </div>
 
-          <button
-            type="button"
-            id="prepare-daily-queue-btn"
-            disabled={isPreparingQueue || isGenerating || isExporting}
-            onClick={() => void handlePrepareDailyQueue()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-gradient-to-l from-amber-400 to-orange-400 px-3.5 py-2 text-xs font-black text-slate-950 shadow-md shadow-amber-500/15 hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
-          >
-            {isPreparingQueue ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {isPreparingQueue ? 'מכין 3 סרטונים...' : 'הכן תור של 3 סרטונים להיום'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="prepare-daily-queue-btn"
+              disabled={isPreparingQueue || isGenerating || isExporting}
+              onClick={() => void handlePrepareDailyQueue(3)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-gradient-to-l from-amber-400 to-orange-400 px-3 py-2 text-xs font-black text-slate-950 shadow-md shadow-amber-500/15 hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
+            >
+              {isPreparingQueue ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{isPreparingQueue ? 'מכין תור...' : 'תור 3 סרטונים'}</span>
+            </button>
+            <button
+              type="button"
+              id="prepare-weekly-queue-btn"
+              disabled={isPreparingQueue || isGenerating || isExporting}
+              onClick={() => void handlePrepareDailyQueue(5)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/45 bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer transition-all"
+            >
+              {isPreparingQueue ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CalendarDays className="h-3.5 w-3.5" />
+              )}
+              <span>תור שבועי (5 סרטונים)</span>
+            </button>
+          </div>
         </div>
+
+        {dailyQueue.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-slate-950/60 p-2.5">
+            <input
+              type="text"
+              value={queueSearch}
+              onChange={(e) => setQueueSearch(e.target.value)}
+              placeholder="חפש נושא או כותרת בתור..."
+              className="min-w-[160px] flex-1 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-cyan-400/50 focus:outline-none"
+            />
+            <select
+              value={queueCategoryFilter}
+              onChange={(e) => setQueueCategoryFilter(e.target.value)}
+              className="rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-zinc-200 focus:border-cyan-400/50 focus:outline-none"
+            >
+              <option value="ALL">כל הקטגוריות</option>
+              {VIRAL_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              id="export-queue-json-btn"
+              onClick={handleExportQueueJson}
+              className="inline-flex items-center gap-1 rounded-lg border border-purple-400/35 bg-purple-500/15 px-2.5 py-1.5 text-[11px] font-bold text-purple-100 hover:bg-purple-500/25 cursor-pointer"
+            >
+              <Download className="h-3 w-3" />
+              <span>ייצא JSON</span>
+            </button>
+            <CopyButton text={queuePlanText} label="העתק טקסט" size="xs" />
+          </div>
+        )}
 
         {dailyQueue.length === 0 ? (
           <div className="rounded-xl border border-dashed border-amber-400/20 bg-slate-950/40 px-4 py-4 text-center text-xs text-zinc-400">
-            לחצו על &quot;הכן תור של 3 סרטונים להיום&quot; כדי להפיק מראש 3 רעיונות ויראליים
-            מקטגוריות שונות (ללא כפילויות מול ההיסטוריה) ולעקוב אחר סטטוס ההעלאה של כל סרטון.
+            בחרו &quot;תור 3 סרטונים&quot; או &quot;תור שבועי (5 סרטונים)&quot; כדי להפיק מראש
+            רעיונות ויראליים מקטגוריות שונות (ללא כפילויות מול ההיסטוריה) ולעקוב אחר סטטוס ההעלאה.
+          </div>
+        ) : filteredQueue.length === 0 ? (
+          <div className="rounded-xl border border-white/10 bg-slate-950/40 px-4 py-4 text-center text-xs text-zinc-400">
+            לא נמצאו סרטונים בתור שמתאימים לחיפוש או לסינון הקטגוריה.
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            {dailyQueue.map((item, idx) => {
+          <div
+            className={`grid grid-cols-1 gap-3 ${
+              filteredQueue.length >= 4 ? 'md:grid-cols-2 lg:grid-cols-3' : 'md:grid-cols-3'
+            }`}
+          >
+            {filteredQueue.map((item, idx) => {
               const isSelected = activeQueueId === item.id;
               const statusTone =
                 item.status === 'uploaded'
