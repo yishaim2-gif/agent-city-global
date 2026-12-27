@@ -1420,82 +1420,93 @@ export function OneClickShortStudio() {
     voiceVolume,
   ]);
 
-  const handleFullAutoProduce = useCallback(async () => {
-    if (isGenerating || isExporting || autoProduceStep > 0) return;
+  const handleFullAutoProduce = useCallback(
+    async (overrideTopic?: string, overrideCategory?: ViralCategory) => {
+      if (isGenerating || isExporting || autoProduceStep > 0) return;
 
-    const targetTopic = topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish;
-    const targetCat = selectedCategory;
+      const targetTopic =
+        (overrideTopic ?? topicInput).trim() || ONE_CLICK_PRESETS[0].topicEnglish;
+      const targetCat = overrideCategory ?? selectedCategory;
 
-    stopAllAudio();
-    setIsPlaying(false);
-    setCurrentTime(0);
-    setExportStatus(null);
-    setLastExportMeta(null);
-    setExportedVideoUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setEditingSceneNumber(null);
-    ttsArrayBufferRef.current = null;
-    sceneTtsBuffersRef.current = [];
-
-    try {
-      // Step 1 of 4: Write viral English script
-      setAutoProduceStep(1);
-      setAutoProduceLabel('שלב 1 מתוך 4: כותב תסריט אנגלי ויראלי...');
-      setIsGenerating(true);
-      const settings = loadStudioSettings();
-      const generated = await generateOneClickShort(
-        targetTopic,
-        targetCat,
-        settings.geminiApiKey
-      );
-      setShortData(generated);
-      setOriginalShortData(generated);
-
-      // Step 2 of 4: Generate 5 real 9:16 scene images
-      setAutoProduceStep(2);
-      setAutoProduceLabel('שלב 2 מתוך 4: יוצר 5 תמונות 9:16 אמיתיות...');
-      const loadedImages = await fetchAllSceneImages(generated, visualStyle);
-
-      // Step 3 of 4: Synthesize English narration & sync durations
-      setAutoProduceStep(3);
-      setAutoProduceLabel('שלב 3 מתוך 4: מקליט קריינות אנגלית ומוזיקה...');
-      const ttsResult = await synthesizeAllScenesTts(generated, voice, narrationSpeed);
-      setShortData(ttsResult.syncedData);
-      setOriginalShortData(ttsResult.syncedData);
-      persistShortSnapshot(ttsResult.syncedData);
-      setIsGenerating(false);
-
-      // Step 4 of 4: Export 1080x1920 video directly with fresh assets
-      setAutoProduceStep(4);
-      setAutoProduceLabel('שלב 4 מתוך 4: מייצא וידאו 1080×1920...');
-      await handleExportVideo({
-        data: ttsResult.syncedData,
-        buffers: ttsResult.buffers,
-        sceneImages: loadedImages,
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setExportStatus(null);
+      setLastExportMeta(null);
+      setExportedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
       });
-    } catch {
-      setIsGenerating(false);
-      setAutoProduceStep(0);
-      setAutoProduceLabel(null);
-      setExportStatus('הייצור האוטומטי הופסק עקב שגיאה. נסו שוב.');
-    }
-  }, [
-    autoProduceStep,
-    fetchAllSceneImages,
-    handleExportVideo,
-    isExporting,
-    isGenerating,
-    narrationSpeed,
-    persistShortSnapshot,
-    selectedCategory,
-    stopAllAudio,
-    synthesizeAllScenesTts,
-    topicInput,
-    visualStyle,
-    voice,
-  ]);
+      setEditingSceneNumber(null);
+      ttsArrayBufferRef.current = null;
+      sceneTtsBuffersRef.current = [];
+
+      try {
+        // Step 1 of 4: Write viral English script
+        setAutoProduceStep(1);
+        setAutoProduceLabel('שלב 1 מתוך 4: כותב תסריט אנגלי ויראלי...');
+        setIsGenerating(true);
+        const settings = loadStudioSettings();
+        const generated = await generateOneClickShort(
+          targetTopic,
+          targetCat,
+          settings.geminiApiKey
+        );
+        setShortData(generated);
+        setOriginalShortData(generated);
+
+        // Step 2 of 4: Generate 5 real 9:16 scene images
+        setAutoProduceStep(2);
+        setAutoProduceLabel('שלב 2 מתוך 4: יוצר 5 תמונות 9:16 אמיתיות...');
+        const loadedImages = await fetchAllSceneImages(generated, visualStyle);
+
+        // Step 3 of 4: Synthesize English narration & sync durations
+        setAutoProduceStep(3);
+        setAutoProduceLabel('שלב 3 מתוך 4: מקליט קריינות אנגלית ומוזיקה...');
+        const ttsResult = await synthesizeAllScenesTts(generated, voice, narrationSpeed);
+        setShortData(ttsResult.syncedData);
+        setOriginalShortData(ttsResult.syncedData);
+        persistShortSnapshot(ttsResult.syncedData);
+        setIsGenerating(false);
+
+        // Step 4 of 4: Export 1080x1920 video directly with fresh assets
+        setAutoProduceStep(4);
+        setAutoProduceLabel('שלב 4 מתוך 4: מייצא וידאו 1080×1920...');
+        await handleExportVideo({
+          data: ttsResult.syncedData,
+          buffers: ttsResult.buffers,
+          sceneImages: loadedImages,
+        });
+      } catch {
+        setIsGenerating(false);
+        setAutoProduceStep(0);
+        setAutoProduceLabel(null);
+        setExportStatus('הייצור האוטומטי הופסק עקב שגיאה. נסו שוב.');
+      }
+    },
+    [
+      autoProduceStep,
+      fetchAllSceneImages,
+      handleExportVideo,
+      isExporting,
+      isGenerating,
+      narrationSpeed,
+      persistShortSnapshot,
+      selectedCategory,
+      stopAllAudio,
+      synthesizeAllScenesTts,
+      topicInput,
+      visualStyle,
+      voice,
+    ]
+  );
+
+  const handleNextViralShort = useCallback(() => {
+    const nextPreset = getRandomPreset(topicInput);
+    setSelectedCategory(nextPreset.category);
+    setTopicInput(nextPreset.topicEnglish);
+    void handleFullAutoProduce(nextPreset.topicEnglish, nextPreset.category);
+  }, [handleFullAutoProduce, topicInput]);
 
   const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
     { id: 'scenes', label: 'סצנות וציון', icon: <Sparkles className="h-3.5 w-3.5" /> },
@@ -2879,6 +2890,16 @@ export function OneClickShortStudio() {
                   <Download className="h-3.5 w-3.5" />
                   <span>הורדה ישירה של הקובץ המוכן</span>
                 </a>
+                <button
+                  type="button"
+                  id="next-viral-short-btn"
+                  disabled={isGenerating || isExporting || autoProduceStep > 0}
+                  onClick={handleNextViralShort}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/45 bg-gradient-to-l from-amber-400 to-orange-400 px-3 py-2 text-[11px] font-black text-slate-950 hover:brightness-110 disabled:opacity-50 cursor-pointer transition-all"
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  <span>הסרטון הבא (Next Viral Short)</span>
+                </button>
               </div>
             )}
           </div>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
+export const maxDuration = 30;
 
 export type VisualStyleId =
   | 'Cinematic Realism'
@@ -46,6 +47,9 @@ const CATEGORY_FALLBACK_KEYWORDS: Record<string, string> = {
   'Space Mysteries': 'galaxy nebula telescope night sky',
   'History Secrets': 'ancient temple ruins architecture',
   'AI and Tech': 'modern technology server room circuit',
+  'Stoic Life Rules': 'marble statue classical architecture light',
+  'Hidden Human Body Facts': 'human eye biology macro light',
+  'Billionaire Habits': 'luxury city skyline night architecture',
 };
 
 interface CachedImage {

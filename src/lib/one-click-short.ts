@@ -3,7 +3,10 @@ export type ViralCategory =
   | 'Mind-Blowing Science'
   | 'Space Mysteries'
   | 'History Secrets'
-  | 'AI and Tech';
+  | 'AI and Tech'
+  | 'Stoic Life Rules'
+  | 'Hidden Human Body Facts'
+  | 'Billionaire Habits';
 
 export interface OneClickPreset {
   id: string;
@@ -72,6 +75,9 @@ export const VIRAL_CATEGORIES: ViralCategory[] = [
   'Space Mysteries',
   'History Secrets',
   'AI and Tech',
+  'Stoic Life Rules',
+  'Hidden Human Body Facts',
+  'Billionaire Habits',
 ];
 
 export const ONE_CLICK_PRESETS: OneClickPreset[] = [
@@ -188,6 +194,82 @@ export const ONE_CLICK_PRESETS: OneClickPreset[] = [
     labelHebrew: 'מחשב קוונטי ב-15 שניות',
     topicEnglish: 'Why a quantum computer breaks every password on Earth',
     palette: ['#2dd4bf', '#a855f7', '#042f2e'],
+  },
+
+  // Stoic Life Rules (4)
+  {
+    id: 'stoic-silence',
+    category: 'Stoic Life Rules',
+    labelHebrew: 'הכוח הסטואי של שתיקה',
+    topicEnglish: '3 Stoic rules for staying dangerously calm when provoked',
+    palette: ['#94a3b8', '#f59e0b', '#0f172a'],
+  },
+  {
+    id: 'stoic-control',
+    category: 'Stoic Life Rules',
+    labelHebrew: 'חוק השליטה של מרקוס אורליוס',
+    topicEnglish: 'Marcus Aurelius rule that stops overthinking in 10 seconds',
+    palette: ['#fbbf24', '#64748b', '#020617'],
+  },
+  {
+    id: 'stoic-respect',
+    category: 'Stoic Life Rules',
+    labelHebrew: 'לעולם אל תספר את 3 הדברים האלה',
+    topicEnglish: 'Never reveal these 3 things about yourself to anyone',
+    palette: ['#cbd5e1', '#f97316', '#09090b'],
+  },
+  {
+    id: 'stoic-mornings',
+    category: 'Stoic Life Rules',
+    labelHebrew: 'הרגל הבוקר של סנקה',
+    topicEnglish: 'The ancient Stoic morning habit that builds unstoppable focus',
+    palette: ['#e2e8f0', '#eab308', '#18181b'],
+  },
+
+  // Hidden Human Body Facts (3)
+  {
+    id: 'body-stomach',
+    category: 'Hidden Human Body Facts',
+    labelHebrew: 'חומצת הקיבה ממיסה מתכת',
+    topicEnglish: 'Your stomach acid is strong enough to dissolve razor blades',
+    palette: ['#f43f5e', '#fb923c', '#1c1917'],
+  },
+  {
+    id: 'body-nose',
+    category: 'Hidden Human Body Facts',
+    labelHebrew: 'המוח מסתיר את האף שלך',
+    topicEnglish: 'Your brain is constantly erasing your own nose from view',
+    palette: ['#fb7185', '#38bdf8', '#0f172a'],
+  },
+  {
+    id: 'body-bones',
+    category: 'Hidden Human Body Facts',
+    labelHebrew: 'העצמות שלך חזקות מפלדה',
+    topicEnglish: 'Why human bone is 5 times stronger than solid steel',
+    palette: ['#e11d48', '#a855f7', '#020617'],
+  },
+
+  // Billionaire Habits (3)
+  {
+    id: 'bill-hour',
+    category: 'Billionaire Habits',
+    labelHebrew: 'כלל 5 השעות של מיליארדרים',
+    topicEnglish: 'The 5-hour rule every self-made billionaire secretly uses',
+    palette: ['#facc15', '#10b981', '#020617'],
+  },
+  {
+    id: 'bill-sleep',
+    category: 'Billionaire Habits',
+    labelHebrew: 'מה עושים לפני השינה',
+    topicEnglish: 'Why billionaires plan tomorrow before going to sleep',
+    palette: ['#fbbf24', '#06b6d4', '#09090b'],
+  },
+  {
+    id: 'bill-decision',
+    category: 'Billionaire Habits',
+    labelHebrew: 'חוק קבלת ההחלטות של ג׳ף בזוס',
+    topicEnglish: 'The 2-minute decision trick that makes billionaires faster',
+    palette: ['#eab308', '#34d399', '#042f2e'],
   },
 ];
 
