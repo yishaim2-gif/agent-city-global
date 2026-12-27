@@ -19,6 +19,7 @@ import {
   History,
   ImageDown,
   ImagePlus,
+  Images,
   ListChecks,
   Loader2,
   Mic,
@@ -354,6 +355,12 @@ export function OneClickShortStudio() {
   const [previewingSceneNumber, setPreviewingSceneNumber] = useState<number | null>(null);
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
+  const [pickerSceneNumber, setPickerSceneNumber] = useState<number | null>(null);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerOptions, setPickerOptions] = useState<
+    Array<{ id: string; url: string; source: string; label: string }>
+  >([]);
+  const [pickerApplyingId, setPickerApplyingId] = useState<string | null>(null);
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
   const [regeneratingScenes, setRegeneratingScenes] = useState<Record<number, boolean>>({});
 
@@ -786,6 +793,92 @@ export function OneClickShortStudio() {
       }
     },
     [handleRegenerateSceneImage, promptDraft]
+  );
+
+  const handleOpenImagePicker = useCallback(
+    async (scene: ShortScene) => {
+      setPickerSceneNumber(scene.sceneNumber);
+      setPickerLoading(true);
+      setPickerOptions([]);
+      const prompt = scene.visualPrompt?.trim() || `${scene.text}, cinematic photo, no text`;
+      try {
+        const res = await fetch(
+          `/api/scene-image-options?prompt=${encodeURIComponent(prompt)}&category=${encodeURIComponent(
+            shortData.category
+          )}&style=${encodeURIComponent(visualStyle)}&seed=${Date.now()}-${scene.sceneNumber}`
+        );
+        if (!res.ok) {
+          setImageLoadStatus('לא ניתן לטעון 4 חלופות תמונה כרגע.');
+          setPickerLoading(false);
+          return;
+        }
+        const json = (await res.json()) as {
+          options?: Array<{ id: string; url: string; source: string; label: string }>;
+        };
+        setPickerOptions(Array.isArray(json.options) ? json.options : []);
+      } catch {
+        setImageLoadStatus('שגיאה בטעינת אפשרויות תמונה.');
+      } finally {
+        setPickerLoading(false);
+      }
+    },
+    [shortData.category, visualStyle]
+  );
+
+  const handleSelectImageCandidate = useCallback(
+    async (candidate: { id: string; url: string; source: string; label: string }) => {
+      if (pickerSceneNumber === null) return;
+      const targetScene = pickerSceneNumber;
+      setPickerApplyingId(candidate.id);
+      try {
+        const res = await fetch(candidate.url);
+        if (!res.ok) {
+          setImageLoadStatus('לא ניתן לטעון את התמונה שנבחרה. נסו חלופה אחרת.');
+          return;
+        }
+        const resolvedSource = res.headers.get('X-Image-Source') || candidate.source;
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/') || blob.size < 4000) {
+          setImageLoadStatus('התמונה שנבחרה אינה תקינה. נסו חלופה אחרת.');
+          return;
+        }
+        const objUrl = URL.createObjectURL(blob);
+        const loaded = await new Promise<HTMLImageElement | null>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve(null);
+          };
+          img.src = objUrl;
+        });
+        if (!loaded) {
+          setImageLoadStatus('שגיאה בפענוח התמונה. נסו חלופה אחרת.');
+          return;
+        }
+
+        setSceneBgUrls((prev) => {
+          if (prev[targetScene]) URL.revokeObjectURL(prev[targetScene]);
+          return { ...prev, [targetScene]: objUrl };
+        });
+        setSceneBgImages((prev) => ({ ...prev, [targetScene]: loaded }));
+        setSceneImageSources((prev) => ({ ...prev, [targetScene]: resolvedSource }));
+        // Jump preview canvas straight to the updated scene
+        let cursor = 0;
+        for (const s of shortData.scenes) {
+          if (s.sceneNumber === targetScene) break;
+          cursor += s.durationSec / narrationSpeed;
+        }
+        setCurrentTime(cursor + 0.01);
+        setImageLoadStatus(`נבחרה תמונה (${resolvedSource}) עבור סצנה ${targetScene}!`);
+        setPickerSceneNumber(null);
+      } catch {
+        setImageLoadStatus('שגיאה בטעינת התמונה שנבחרה.');
+      } finally {
+        setPickerApplyingId(null);
+      }
+    },
+    [narrationSpeed, pickerSceneNumber, shortData.scenes]
   );
 
   const fetchTtsBuffer = useCallback(
@@ -2693,6 +2786,19 @@ export function OneClickShortStudio() {
                     </button>
                   </div>
                 )}
+                {!isEditingThisPrompt && (
+                  <div className="border-t border-white/5 bg-slate-950/80 px-1.5 pb-1.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={isBusy || isExporting}
+                      onClick={() => void handleOpenImagePicker(scene)}
+                      className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-1.5 py-1 text-[10px] font-bold text-cyan-100 hover:bg-cyan-500/22 disabled:opacity-50 cursor-pointer transition-colors"
+                    >
+                      <Images className="h-3 w-3" />
+                      <span>בחר מ-4 תמונות</span>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -4021,6 +4127,90 @@ export function OneClickShortStudio() {
           </div>
         )}
       </div>
+
+      {/* Compact 4-Image Picker Modal */}
+      {pickerSceneNumber !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setPickerSceneNumber(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-cyan-400/35 bg-slate-950 p-4 shadow-2xl shadow-black/70 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Images className="h-4 w-4 text-cyan-300" />
+                <h4 className="text-sm font-bold text-white">
+                  בחירת תמונה לסצנה #{pickerSceneNumber} (4 מועמדים אמיתיים)
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerSceneNumber(null)}
+                aria-label="סגור בורר תמונות"
+                className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {pickerLoading ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-14 text-xs text-cyan-200">
+                <Loader2 className="h-6 w-6 animate-spin text-cyan-300" />
+                <span>מאתר 4 תמונות אמיתיות (AI-Flux / NASA / Wikipedia)...</span>
+              </div>
+            ) : pickerOptions.length === 0 ? (
+              <div className="py-10 text-center text-xs text-zinc-400">
+                לא נמצאו חלופות כרגע. נסו לסגור וללחוץ שוב.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {pickerOptions.map((cand) => {
+                  const isApplying = pickerApplyingId === cand.id;
+                  return (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      disabled={Boolean(pickerApplyingId)}
+                      onClick={() => void handleSelectImageCandidate(cand)}
+                      className="group relative flex flex-col overflow-hidden rounded-xl border border-white/15 bg-zinc-900 text-right transition-all hover:border-cyan-400/70 hover:shadow-lg hover:shadow-cyan-500/15 disabled:opacity-60 cursor-pointer"
+                    >
+                      <div className="relative aspect-[9/16] w-full overflow-hidden bg-slate-900">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={cand.url}
+                          alt={cand.label}
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                        {isApplying && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70">
+                            <Loader2 className="h-5 w-5 animate-spin text-cyan-300" />
+                          </div>
+                        )}
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-1.5 pt-5">
+                          <span
+                            dir="ltr"
+                            className="inline-block max-w-full truncate rounded border border-emerald-400/35 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200"
+                          >
+                            {cand.source}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        dir="ltr"
+                        className="truncate px-2 py-1.5 text-left text-[10px] font-medium text-zinc-200"
+                      >
+                        {cand.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Saved Recent Shorts History (localStorage) */}
       <div className="mt-6 border-t border-white/10 pt-5">

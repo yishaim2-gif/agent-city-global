@@ -572,8 +572,54 @@ function buildImageResponse(entry: CachedImage, cacheState: 'HIT' | 'MISS'): Nex
   });
 }
 
+const ALLOWED_PROXY_HOSTS = new Set([
+  'images-assets.nasa.gov',
+  'upload.wikimedia.org',
+  'thumb.wikimedia.org',
+  'images.pexels.com',
+  'image.pollinations.ai',
+  'picsum.photos',
+]);
+
+function isAllowedProxyUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    if (!ALLOWED_PROXY_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
+  const directUrlParam = searchParams.get('directUrl')?.trim();
+  const sourceParam = searchParams.get('source')?.trim() || 'Photo';
+
+  // Fast same-origin proxy mode for exact candidate selection from /api/scene-image-options
+  if (directUrlParam) {
+    const safeUrl = isAllowedProxyUrl(directUrlParam);
+    if (!safeUrl) {
+      return NextResponse.json({ error: 'Invalid or disallowed image URL' }, { status: 400 });
+    }
+    const proxyKey = `proxy|${safeUrl.toString()}`;
+    const cachedProxy = cacheGet(proxyKey);
+    if (cachedProxy) {
+      return buildImageResponse(cachedProxy, 'HIT');
+    }
+    const fetched = await fetchImageBytes(safeUrl.toString(), 9000, {
+      'User-Agent': APP_USER_AGENT,
+      Accept: 'image/jpeg,image/png,image/webp',
+    });
+    if (!fetched) {
+      return NextResponse.json({ error: 'Failed to load candidate image' }, { status: 502 });
+    }
+    const entry: CachedImage = { ...fetched, source: sourceParam };
+    cacheSet(proxyKey, entry);
+    return buildImageResponse(entry, 'MISS');
+  }
+
   const prompt = searchParams.get('prompt')?.trim() || 'black hole in deep space';
   const category = searchParams.get('category')?.trim() || 'Mind-Blowing Science';
   const style = resolveStyle(searchParams.get('style'));
