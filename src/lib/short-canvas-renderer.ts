@@ -1276,6 +1276,9 @@ export function drawShortFrame(
     drawAnimatedHookCard(ctx, short, timeSec);
   }
 
+  // 6.8 Subtle audio-reactive radial gradient glow behind captions (zero CPU blur)
+  drawCaptionAudioGlow(ctx, scene.accentHex, media?.waveformLevels, timeSec, captionStyle);
+
   // 7. Viral styled captions in YouTube Shorts safe zone
   drawCaptions(ctx, short, scene, timeSec, captionStyle);
 
@@ -1371,24 +1374,67 @@ function drawSubtleFilmGrain(ctx: CanvasRenderingContext2D, timeSec: number) {
   ctx.restore();
 }
 
+function drawCaptionAudioGlow(
+  ctx: CanvasRenderingContext2D,
+  accentHex: string,
+  levels: number[] | null | undefined,
+  timeSec: number,
+  captionStyle: CaptionStyleId
+) {
+  let energy = 0.22 + 0.12 * (0.5 + 0.5 * Math.sin(timeSec * 3.1));
+  if (levels && levels.length > 0) {
+    const sampleCount = Math.min(levels.length, 16);
+    let sum = 0;
+    for (let i = 0; i < sampleCount; i += 1) {
+      sum += levels[i] ?? 0;
+    }
+    energy = Math.max(0.18, Math.min(1, sum / sampleCount));
+  }
+
+  const anchorY = captionStyle === 'capcut' ? CANVAS_H * 0.65 : CANVAS_H * 0.62;
+  const radiusX = 460 + energy * 110;
+  const radiusY = 200 + energy * 55;
+  const alpha = 0.14 + energy * 0.18;
+
+  ctx.save();
+  ctx.translate(CANVAS_W / 2, anchorY);
+  ctx.scale(1, radiusY / radiusX);
+  const grad = ctx.createRadialGradient(0, 0, 20, 0, 0, radiusX);
+  grad.addColorStop(0, `${accentHex}${Math.round(alpha * 255).toString(16).padStart(2, '0')}`);
+  grad.addColorStop(0.55, `${accentHex}14`);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusX, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawAnimatedHookCard(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
   timeSec: number
 ) {
-  // 180ms bouncy ease-out-back pop-in, smooth fade-out in final 280ms (1.92s -> 2.2s)
+  // 180ms bouncy ease-out-back pop-in, smooth 250ms fade + slide-up exit (1.95s -> 2.20s)
   const enterT = Math.min(1, Math.max(0, timeSec / 0.18));
   const c1 = 1.70158;
   const c3 = c1 + 1;
-  const enterScale = 0.78 + 0.22 * (1 + c3 * Math.pow(enterT - 1, 3) + c1 * Math.pow(enterT - 1, 2));
-  const exitAlpha = timeSec > 1.92 ? Math.max(0, 1 - (timeSec - 1.92) / 0.28) : 1;
+  const enterScale = 0.8 + 0.2 * (1 + c3 * Math.pow(enterT - 1, 3) + c1 * Math.pow(enterT - 1, 2));
+
+  const exitProgress = timeSec > 1.95 ? Math.min(1, Math.max(0, (timeSec - 1.95) / 0.25)) : 0;
+  const exitEase = exitProgress * exitProgress; // Smooth acceleration upward on exit
+  const exitAlpha = 1 - exitEase;
+  const exitSlideY = -46 * exitEase;
+
   const alpha = Math.min(enterT * 1.4, 1) * exitAlpha;
   if (alpha <= 0.01) return;
 
   const hookText = (short.hookEnglish || short.scenes[0]?.text || short.topic).trim();
   const cardW = CANVAS_W - 140;
   const centerX = CANVAS_W / 2;
-  const centerY = CANVAS_H * 0.27;
+  const centerY = CANVAS_H * 0.27 + exitSlideY;
+  const montserratStack = resolveCanvasFontFamily('montserrat');
+  const accentHex = short.scenes[0]?.accentHex || '#22d3ee';
 
   ctx.save();
   ctx.direction = 'ltr';
@@ -1396,8 +1442,9 @@ function drawAnimatedHookCard(
   ctx.translate(centerX, centerY);
   ctx.scale(enterScale, enterScale);
 
-  // Measure wrapped Hook headline (max 3 lines)
-  ctx.font = '900 44px Inter, system-ui, sans-serif';
+  // Measure wrapped Hook headline (max 3 lines) in Montserrat 800
+  ctx.font = `800 42px ${montserratStack}`;
+  setCanvasLetterSpacing(ctx, '0.6px');
   const maxTextW = cardW - 76;
   const words = hookText.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
@@ -1415,30 +1462,34 @@ function drawAnimatedHookCard(
   if (line && lines.length < 3) lines.push(line);
 
   const lineH = 54;
-  const cardH = Math.max(150, lines.length * lineH + 92);
+  const cardH = Math.max(152, lines.length * lineH + 92);
 
-  // Dark crisp elevated card
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = 32;
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.84)';
-  ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-  ctx.lineWidth = 3.5;
+  // Dark elevated card with thin gradient border
+  ctx.shadowColor = 'rgba(0,0,0,0.68)';
+  ctx.shadowBlur = 30;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+  const borderGrad = ctx.createLinearGradient(-cardW / 2, -cardH / 2, cardW / 2, cardH / 2);
+  borderGrad.addColorStop(0, accentHex);
+  borderGrad.addColorStop(0.5, '#facc15');
+  borderGrad.addColorStop(1, '#ef4444');
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 32);
+  ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 30);
   ctx.fill();
-  ctx.stroke();
   ctx.shadowBlur = 0;
+  ctx.stroke();
 
   // Bold red-gold alert tag on top border of Hook Card
   const tagText = `🔥 ${short.category.toUpperCase()}`;
-  ctx.font = '800 24px Inter, system-ui, sans-serif';
+  ctx.font = `800 22px ${montserratStack}`;
   const tagW = Math.min(cardW - 80, ctx.measureText(tagText).width + 54);
   const tagGrad = ctx.createLinearGradient(-tagW / 2, -cardH / 2 - 22, tagW / 2, -cardH / 2 + 22);
   tagGrad.addColorStop(0, '#ef4444');
   tagGrad.addColorStop(1, '#f59e0b');
   ctx.fillStyle = tagGrad;
   ctx.beginPath();
-  ctx.roundRect(-tagW / 2, -cardH / 2 - 24, tagW, 48, 24);
+  ctx.roundRect(-tagW / 2, -cardH / 2 - 23, tagW, 46, 23);
   ctx.fill();
 
   ctx.fillStyle = '#020617';
@@ -1446,8 +1497,8 @@ function drawAnimatedHookCard(
   ctx.textBaseline = 'middle';
   ctx.fillText(tagText, 0, -cardH / 2);
 
-  // Crisp Hook text lines
-  ctx.font = '900 44px Inter, system-ui, sans-serif';
+  // Crisp Hook text lines (Montserrat 800, strict LTR)
+  ctx.font = `800 42px ${montserratStack}`;
   ctx.fillStyle = '#fef08a';
   ctx.lineJoin = 'round';
   ctx.lineWidth = 8;
@@ -1459,6 +1510,7 @@ function drawAnimatedHookCard(
     ctx.fillText(ln, 0, y);
   });
 
+  setCanvasLetterSpacing(ctx, '0px');
   ctx.restore();
 }
 

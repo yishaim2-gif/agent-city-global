@@ -2217,6 +2217,23 @@ export function OneClickShortStudio() {
     return `Did you already know this about "${cleanTopic}"? 👇 Comment YES or NO — and tag a friend who needs to see this!`;
   }, [shortData.topic]);
 
+  const fullYoutubePackText = useMemo(() => {
+    const titleBlock = ctrTitles.map((t, i) => `Option ${i + 1}: ${t}`).join('\n');
+    return [
+      `TITLE:\n${shortData.youtubeTitle}`,
+      `CTR ALTERNATIVES:\n${titleBlock}`,
+      `DESCRIPTION:\n${shortData.youtubeDescription}`,
+      `HASHTAGS:\n${shortData.youtubeHashtags.join(' ')}`,
+      `PINNED COMMENT:\n${pinnedCommentCta}`,
+    ].join('\n\n');
+  }, [
+    ctrTitles,
+    pinnedCommentCta,
+    shortData.youtubeDescription,
+    shortData.youtubeHashtags,
+    shortData.youtubeTitle,
+  ]);
+
   const persistDailyQueue = useCallback((next: DailyQueueItem[]) => {
     setDailyQueue(next);
     try {
@@ -3610,15 +3627,22 @@ export function OneClickShortStudio() {
                     חבילת העלאה ו-SEO ל-YouTube Shorts
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  id="download-srt-tab-btn"
-                  onClick={handleDownloadSrt}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>הורד כתוביות .SRT</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyButton
+                    text={fullYoutubePackText}
+                    label="העתק את כל חבילת YouTube"
+                    size="xs"
+                  />
+                  <button
+                    type="button"
+                    id="download-srt-tab-btn"
+                    onClick={handleDownloadSrt}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>הורד כתוביות .SRT</span>
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2.5">
