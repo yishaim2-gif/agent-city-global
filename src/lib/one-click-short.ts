@@ -30,6 +30,7 @@ export interface ShortScene {
   label: string;
   text: string;
   visualPrompt?: string;
+  imageSearchQuery?: string;
   durationSec: number;
   accentHex: string;
   bgStart: string;
@@ -442,12 +443,57 @@ export function buildSmartFallbackShort(
 
   const visualPrompts = categoryPrompts[category] ?? categoryPrompts['Mind-Blowing Science'];
 
+  const presetSearchQueries: Record<string, [string, string, string, string, string]> = {
+    'psy-spotlight': ['city night crowd', 'human eye macro', 'coffee shop people', 'rooftop sunset city', 'neon tunnel portrait'],
+    'psy-doorway': ['open doorway hallway', 'dark bedroom window', 'modern hallway light', 'human eye macro', 'blurred city street'],
+    'psy-mirage': ['human eye macro', 'mirror reflection face', 'optical glass prism', 'neon street rain', 'dark studio light'],
+    'sci-mpemba': ['boiling water steam', 'frozen ice cube', 'snow splash macro', 'glass water cold', 'winter frost window'],
+    'sci-glass': ['water splash studio', 'frozen soap bubble', 'icicles blue sky', 'clear water drop', 'crystal frost macro'],
+    'sci-bananas': ['yellow banana macro', 'laboratory glass beaker', 'green leaf dew', 'solar energy beam', 'modern kitchen table'],
+    'space-blackhole': ['black hole space', 'spiral galaxy stars', 'deep space nebula', 'night sky telescope', 'planet earth orbit'],
+    'space-silence': ['blue planet space', 'deep space nebula', 'lightning storm clouds', 'glowing glass macro', 'starry milky way'],
+    'space-time': ['astronaut space earth', 'milky way stars', 'rocket launch night', 'planet horizon glow', 'night sky observatory'],
+    'hist-cleopatra': ['egypt pyramid sunset', 'nile river desert', 'ancient temple stone', 'golden artifact museum', 'desert dunes twilight'],
+    'hist-viking': ['medieval steel sword', 'nordic fjord mountain', 'blacksmith forge fire', 'viking ship sea', 'ancient stone fortress'],
+    'hist-library': ['historic library books', 'ancient marble columns', 'sunbeam stone hall', 'old scroll parchment', 'mediterranean sea coast'],
+    'ai-sleep': ['human hand coffee', 'server room blue', 'humanoid robot studio', 'neon desk monitor', 'fiber optic cables'],
+    'ai-memory': ['smartphone hand night', 'microchip circuit macro', 'server corridor blue', 'city traffic lights', 'glowing keyboard desk'],
+    'ai-quantum': ['quantum computer gold', 'blue laser optics', 'server rack lights', 'microchip silicon wafer', 'digital matrix screen'],
+    'stoic-silence': ['marble statue dramatic', 'misty mountain peak', 'calm ocean cliff', 'stone temple sunlight', 'quiet library lamp'],
+    'stoic-control': ['ancient stone statue', 'lone hiker summit', 'golden sunrise forest', 'ocean waves rocks', 'pantheon dome light'],
+    'stoic-respect': ['silhouette sunset ridge', 'classical marble column', 'dark rainy window', 'quiet desert road', 'candle flame dark'],
+    'stoic-mornings': ['morning coffee desk', 'sunrise mountain mist', 'open notebook sunlight', 'minimalist clean room', 'running trail morning'],
+    'body-stomach': ['science laboratory beaker', 'glass liquid macro', 'medical blue light', 'runner sunset track', 'water drop splash'],
+    'body-nose': ['human eye iris', 'person sunglasses street', 'mirror portrait light', 'sunlight window face', 'city crosswalk crowd'],
+    'body-bones': ['runner track sunrise', 'athlete jumping stadium', 'mountain climber ridge', 'steel bridge architecture', 'gym weights dramatic'],
+    'bill-hour': ['open notebook coffee', 'modern desk sunrise', 'manhattan skyline night', 'library wooden shelves', 'luxury wristwatch macro'],
+    'bill-sleep': ['city skyline dusk', 'bedroom window night', 'minimalist desk lamp', 'mechanical watch macro', 'notebook pen dark'],
+    'bill-decision': ['manhattan skyscrapers sunset', 'modern office glass', 'hourglass sand desk', 'chess board macro', 'private jet runway'],
+  };
+
+  const categorySearchQueries: Record<ViralCategory, [string, string, string, string, string]> = {
+    'Psychology Facts': ['open doorway hallway', 'human eye macro', 'city night crowd', 'dark bedroom window', 'mirror reflection face'],
+    'Mind-Blowing Science': ['water splash studio', 'lightning night sky', 'crystal mineral macro', 'laboratory glass beaker', 'aurora borealis sky'],
+    'Space Mysteries': ['black hole space', 'spiral galaxy nebula', 'astronaut space earth', 'night sky telescope', 'planet horizon orbit'],
+    'History Secrets': ['egypt pyramid sunset', 'roman colosseum dusk', 'ancient marble columns', 'historic museum hall', 'desert canyon ruins'],
+    'AI and Tech': ['server room blue', 'microchip circuit macro', 'humanoid robot studio', 'neon coding desk', 'fiber optic light'],
+    'Stoic Life Rules': ['marble statue dramatic', 'misty mountain peak', 'pantheon dome light', 'calm ocean cliff', 'quiet library lamp'],
+    'Hidden Human Body Facts': ['human eye iris', 'runner sunrise track', 'blue laboratory light', 'clear water splash', 'sunlight hand macro'],
+    'Billionaire Habits': ['manhattan skyline night', 'modern glass office', 'luxury wristwatch macro', 'open notebook coffee', 'jet runway sunset'],
+  };
+
+  const searchQueries =
+    (preset?.id ? presetSearchQueries[preset.id] : undefined) ??
+    categorySearchQueries[category] ??
+    categorySearchQueries['Mind-Blowing Science'];
+
   const scenes: ShortScene[] = [
     {
       sceneNumber: 1,
       label: '⚡ HOOK (2.5s)',
       text: hooks[0].text,
       visualPrompt: visualPrompts[0],
+      imageSearchQuery: searchQueries[0],
       durationSec: 2.8,
       accentHex: c1,
       bgStart: '#020617',
@@ -459,6 +505,7 @@ export function buildSmartFallbackShort(
       label: '🔍 FACT 1 · INTERRUPT',
       text: `First, most people miss what happens in the opening second because our senses filter it out automatically.`,
       visualPrompt: visualPrompts[1],
+      imageSearchQuery: searchQueries[1],
       durationSec: 5.8,
       accentHex: c2,
       bgStart: '#090d16',
@@ -470,6 +517,7 @@ export function buildSmartFallbackShort(
       label: '🔄 FACT 2 · PATTERN SHIFT',
       text: `Wait — when scientists tested this up close, the exact opposite result showed up almost every single time.`,
       visualPrompt: visualPrompts[2],
+      imageSearchQuery: searchQueries[2],
       durationSec: 6.2,
       accentHex: c3,
       bgStart: '#18181b',
@@ -481,6 +529,7 @@ export function buildSmartFallbackShort(
       label: '🤯 FACT 3 · THE TWIST',
       text: `And here is the wildest part: this hidden mechanism quietly affects how you experience the world every single day.`,
       visualPrompt: visualPrompts[3],
+      imageSearchQuery: searchQueries[3],
       durationSec: 6.5,
       accentHex: c1,
       bgStart: '#020617',
@@ -492,6 +541,7 @@ export function buildSmartFallbackShort(
       label: '🔁 LOOP & CTA',
       text: `Comment what surprised you most, hit follow, and replay to see why—`,
       visualPrompt: visualPrompts[4],
+      imageSearchQuery: searchQueries[4],
       durationSec: 4.4,
       accentHex: '#34d399',
       bgStart: '#020617',

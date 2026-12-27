@@ -636,20 +636,26 @@ export function OneClickShortStudio() {
       category: ViralCategory,
       seed?: string,
       overrideStyle?: VisualStyleId,
-      overridePrompt?: string
+      overridePrompt?: string,
+      batchId?: string
     ): Promise<HTMLImageElement | null> => {
       const prompt =
         overridePrompt?.trim() ||
         scene.visualPrompt?.trim() ||
         `${scene.text}, cinematic photo, no text`;
+      const searchQuery = overridePrompt?.trim() ? '' : (scene.imageSearchQuery?.trim() || '');
       const effectiveStyle = overrideStyle ?? visualStyle;
       const effectiveSeed = seed ?? `${Date.now()}-${scene.sceneNumber}`;
+      const params = new URLSearchParams({
+        prompt,
+        category,
+        style: effectiveStyle,
+        seed: effectiveSeed,
+      });
+      if (searchQuery) params.set('searchQuery', searchQuery);
+      if (batchId) params.set('batchId', batchId);
       try {
-        const res = await fetch(
-          `/api/scene-image?prompt=${encodeURIComponent(prompt)}&category=${encodeURIComponent(
-            category
-          )}&style=${encodeURIComponent(effectiveStyle)}&seed=${encodeURIComponent(effectiveSeed)}`
-        );
+        const res = await fetch(`/api/scene-image?${params.toString()}`);
         if (!res.ok) return null;
         const sourceHeader = res.headers.get('X-Image-Source') || 'Photo';
         const cacheHeader = res.headers.get('X-Image-Cache');
@@ -697,7 +703,7 @@ export function OneClickShortStudio() {
       const loadedMap: Record<number, HTMLImageElement | null> = {};
       const styleToUse = overrideStyle ?? visualStyle;
       setImageLoadStatus(`טוען תמונות לסצנות 0 מתוך ${total} (${styleToUse})...`);
-      const batchSeed = String(Date.now());
+      const batchSeed = `${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
       await Promise.all(
         data.scenes.map(async (scene) => {
@@ -705,7 +711,9 @@ export function OneClickShortStudio() {
             scene,
             data.category,
             `${batchSeed}-${scene.sceneNumber}`,
-            styleToUse
+            styleToUse,
+            undefined,
+            batchSeed
           );
           if (img) {
             loadedMap[scene.sceneNumber] = img;
