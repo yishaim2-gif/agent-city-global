@@ -1,40 +1,34 @@
 # עיר הסוכנים GLOBAL (Agent City Global)
 
-סטודיו דו-לשוני מרובה-סוכנים (**ממשק עברי RTL + פלט אנגלי בינלאומי**) ליצירת סרטוני YouTube Shorts / Reels / TikTok ויראליים — מבוסס **Next.js 15**, **Tailwind CSS**, **Supabase** ו-**Gemini 2.5 Flash**.
+סטודיו AI דו-לשוני (ממשק עברית RTL + תוכן אנגלי בינלאומי) ליצירת סרטוני **YouTube Shorts / Reels / TikTok** אנכיים (`1080×1920`, `9:16`) מוכנים להעלאה בלחיצה אחת.
 
-## הפעלה מקומית (Windows / Mac / Linux)
+## פיצ'רים עיקריים
+- **כפתור יצירה וייצוא אוטומטי בקליק אחד (`1-Click Full Auto Produce`):** כותב תסריט אנגלי → שולף 5 תמונות `9:16` אמיתיות → מקליט קריינות אנגלית ומוזיקה מסונכרנת → מייצא קובץ וידאו `1080×1920` (עד `8Mbps` / `192kbps`).
+- **4 פרופילי ערוץ מוכנים לרווחים (Monetization Presets):** `MindFacts Daily`, `Space & Time Mysteries`, `Future AI Secrets`, `Hidden History Vault` (כולל מהירויות `0.95x–1.2x`).
+- **25 נושאים ויראליים ב-8 קטגוריות:** `Psychology Facts`, `Mind-Blowing Science`, `Space Mysteries`, `History Secrets`, `AI and Tech`, `Stoic Life Rules`, `Hidden Human Body Facts`, `Billionaire Habits`.
+- **מנוע תמונות רב-מקורי (`/api/scene-image`):** Pollinations AI (עם ניהול cooldown ל-`HTTP 402`), `Pexels API` (אופציונלי), `NASA Images API` לחלל/פיזיקה, `Wikipedia OpenSearch + PageImages` (עד `1600px`, העדפת portrait `9:16` וסינון תרשימים/שחור-לבן), ו-`Wikimedia Commons` — עם מטמון LRU של 40 תמונות וכפתור **"רענן רק תמונות חלשות"**.
+- **עריכה קולנועית וכתוביות ויראליות:** מעברי `Crossfade + Whip-Zoom` (`200ms`), Panning אופקי חכם לתמונות landscape, כרטיס `Hook` פתיחה מונפש (`2.2s`), `Film Grain` עדין, `Color Grade` אחיד, פס התקדמות זוהר, `scrim` דינמי מאחורי הכתוביות, והדגשת מילות כוח ויראליות (`Hormozi Bold`, `Neon Glow`, `Minimal Glass`).
+- **מיקסר אודיו מקצועי (`studio-audio-mixer.ts`):** קריינות אנגלית אמיתית לכל סצנה בנפרד (`/api/tts` עם `msedge-tts` ו-fallback אוטומטי), 4 מצבי מוזיקת רקע ללא זכויות יוצרים עם `Audio Ducking` אוטומטי, אפקטי `Whoosh`/`Pop`, `25ms` micro fade-in/out לכל clip ו-`DynamicsCompressor` מאוזן למובייל.
+- **כלי עבודה וצמיחה ליוטיוב:**
+  - סליידר ציר זמן אינטראקטיבי (`Timeline Scrubber`) עם 5 סמני סצנות וקיצורי מקלדת (`Space`, `←`/`→`)
+  - כפתור השמעת סצנה בודדת בסטוריבורד ובעורך הסצנות
+  - **2 סגנונות Thumbnail A/B** להורדה כ-PNG (`Bold Hook` ו-`Split Drama`) + קובץ כתוביות `.SRT` + כפתור **"הורד חבילת העלאה מלאה"**
+  - כרטיס **YouTube SEO** עם 3 כותרות לניסוי CTR, תיאור קצר, האשטאגים ו-`Pin Comment`
+  - **תור יומי של 3 סרטונים** (`Batch Shorts Queue`) ומדריך מהיר מתקפל להעלאה
+  - **שחזור טיוטה אוטומטי** (`Auto-Save Draft` עם debounce של `800ms`) ו**בדיקת מוכנות מערכת** (`System Check`)
 
-> חשוב: הפרויקט מוגדר ללא `--turbopack` (`"dev": "next dev"`) לתאימות מלאה ב-Windows.
-
+## הרצה מקומית (תואם Windows)
 ```bash
 npm install
 npm run dev
 ```
+*(הסקריפט `dev` מוגדר כ-`next dev` ללא `--turbopack` לתאימות מלאה ל-Windows.)*
 
-פתחו בדפדפן את `http://localhost:3000`.
-
-## הגדרת מפתח Gemini API
-
-יש שתי דרכים נוחות (ללא חיכוך):
-1. **ישירות בדפדפן:** לחצו על **הגדרות** בפינה העליונה והדביקו מפתח חינמי מ-[Google AI Studio](https://aistudio.google.com/apikey). המפתח נשמר מקומית ב-`localStorage` ונשלח לשרת בכותרת `x-gemini-api-key`.
-2. **דרך `.env.local`:** העתיקו את `.env.local.example` ל-`.env.local` ומלאו את `GEMINI_API_KEY`.
-
-## חיבור ל-Supabase (אופציונלי)
-
-ללא הגדרות Supabase האפליקציה פועלת אוטומטית במצב מקומי (`localStorage`). לחיבור ענן:
-1. הריצו את תוכן הקובץ `supabase-schema.sql` ב-Supabase Dashboard ← **SQL Editor**.
-2. הזינו את `NEXT_PUBLIC_SUPABASE_URL` ואת `NEXT_PUBLIC_SUPABASE_ANON_KEY` ב-`.env.local` **או** ישירות בחלון **הגדרות** באפליקציה.
-
-## תהליך העבודה (4 סוכנים ברצף)
-
-1. **צייד הטרנדים (Trend Hunter):** מייצר 5 רעיונות בינלאומיים באנגלית עם תקציר עברי ומנגנון לופ — ועוצר לאישור אנושי.
-2. **התסריטאי (Scriptwriter):** כותב תסריט קצבי של 15–40 שניות באנגלית (כולל טיפ עריכה ללופ חלק בעברית).
-3. **הבמאי הוויזואלי (Visual Director):** בונה `Character & Style Bible` ופרומפטים אנכיים `9:16` מוכנים ל-**Google Flow / Veo**.
-4. **מנהל ההפצה (Distribution Manager):** מפיק כותרות, תיאור SEO, האשטגים, תגובה נעוצה ופרומפט Thumbnail ל-**Nano Banana / Gemini**.
-
-## סקריפטים
-
-- `npm run dev` — הרצת שרת פיתוח (`next dev`, ללא Turbopack)
-- `npm run build` — בניית גרסת Production
-- `npm run start` — הרצת גרסת Production
-- `npm run lint` — בדיקת ESLint
+## פריסה מהירה ב-Vercel (ללא מפתחות API חובה!)
+1. ייבאו את הריפוזיטורי ב-[Vercel](https://vercel.com/new) ולחצו **Deploy**.
+2. **אין צורך באף מפתח API חובה** — התסריטים, הקריינות, התמונות (NASA / Wikipedia / Wikimedia / Pollinations), והאחסון המקומי (`localStorage`) עובדים מיד מהקופסה.
+3. **שדרוגים אופציונליים בלבד (Environment Variables ב-Vercel):**
+   - `GEMINI_API_KEY` — לשדרוג מחולל התסריטים ל-Gemini 2.5 Flash (ניתן גם להזין דרך כפתור "הגדרות" באפליקציה).
+   - `PEXELS_API_KEY` — להוספת צילומי פורטרט מ-Pexels בשרשרת שליפת התמונות.
+   - `NEXT_PUBLIC_SUPABASE_URL` ו-`NEXT_PUBLIC_SUPABASE_ANON_KEY` — לסנכרון ענן אופציונלי (סכמה מוכנה בקובץ `supabase-schema.sql`).
+4. כל נתיבי ה-API הכבדים (`/api/scene-image`, `/api/tts`, `/api/short-script`) מוגדרים עם `export const maxDuration = 30;`.

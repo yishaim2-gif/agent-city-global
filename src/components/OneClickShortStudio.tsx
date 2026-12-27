@@ -408,6 +408,8 @@ export function OneClickShortStudio() {
     };
   }, []);
 
+  const draftHydratedRef = useRef(false);
+
   useEffect(() => {
     setRecentShorts(loadRecentShorts());
     try {
@@ -427,7 +429,94 @@ export function OneClickShortStudio() {
     } catch {
       // Ignore storage access errors
     }
+    try {
+      const rawDraft = window.localStorage.getItem('agent_city_active_draft_v1');
+      if (rawDraft) {
+        const d = JSON.parse(rawDraft) as {
+          topicInput?: string;
+          selectedCategory?: ViralCategory;
+          shortData?: OneClickShortData;
+          originalShortData?: OneClickShortData;
+          voice?: string;
+          captionStyle?: CaptionStyleId;
+          visualStyle?: VisualStyleId;
+          musicMood?: MusicMoodId;
+          narrationSpeed?: NarrationSpeed;
+          musicVolume?: number;
+          voiceVolume?: number;
+          sfxEnabled?: boolean;
+          activeChannelPresetId?: string | null;
+        };
+        if (d.shortData && Array.isArray(d.shortData.scenes) && d.shortData.scenes.length > 0) {
+          setShortData(d.shortData);
+          setOriginalShortData(d.originalShortData ?? d.shortData);
+          if (typeof d.topicInput === 'string') setTopicInput(d.topicInput);
+          if (d.selectedCategory) setSelectedCategory(d.selectedCategory);
+          if (d.voice) setVoice(normalizeVoicePersona(d.voice));
+          if (d.captionStyle) setCaptionStyle(d.captionStyle);
+          if (d.visualStyle) setVisualStyle(d.visualStyle);
+          if (d.musicMood) setMusicMood(d.musicMood);
+          if (typeof d.narrationSpeed === 'number') setNarrationSpeed(d.narrationSpeed);
+          if (typeof d.musicVolume === 'number') setMusicVolume(d.musicVolume);
+          if (typeof d.voiceVolume === 'number') setVoiceVolume(d.voiceVolume);
+          if (typeof d.sfxEnabled === 'boolean') setSfxEnabled(d.sfxEnabled);
+          if (d.activeChannelPresetId !== undefined) {
+            setActiveChannelPresetId(d.activeChannelPresetId);
+          }
+          setExportStatus('טיוטה אחרונה שוחזרה אוטומטית מהדפדפן.');
+        }
+      }
+    } catch {
+      // Ignore malformed draft
+    } finally {
+      draftHydratedRef.current = true;
+    }
   }, []);
+
+  // Auto-save active working draft with 800ms debounce so page refresh never loses work
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          'agent_city_active_draft_v1',
+          JSON.stringify({
+            topicInput,
+            selectedCategory,
+            shortData,
+            originalShortData,
+            voice,
+            captionStyle,
+            visualStyle,
+            musicMood,
+            narrationSpeed,
+            musicVolume,
+            voiceVolume,
+            sfxEnabled,
+            activeChannelPresetId,
+            savedAt: new Date().toISOString(),
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeChannelPresetId,
+    captionStyle,
+    musicMood,
+    musicVolume,
+    narrationSpeed,
+    originalShortData,
+    selectedCategory,
+    sfxEnabled,
+    shortData,
+    topicInput,
+    visualStyle,
+    voice,
+    voiceVolume,
+  ]);
 
   useEffect(() => {
     try {
@@ -2117,7 +2206,7 @@ export function OneClickShortStudio() {
   return (
     <section
       aria-label="סטודיו יצירת סרטון בלחיצה אחת"
-      className="studio-surface rounded-2xl border border-cyan-400/25 p-5 shadow-2xl shadow-black/40 sm:p-6"
+      className="studio-surface overflow-x-hidden rounded-2xl border border-cyan-400/25 p-4 shadow-2xl shadow-black/40 sm:p-6"
     >
       {/* CLEAN TOP HERO: Topic Input + Primary One-Click Button + Viral Idea Chips */}
       <div className="space-y-4 border-b border-white/10 pb-5">
