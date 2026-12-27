@@ -258,6 +258,8 @@ interface DailyQueueItem {
 }
 
 const DAILY_QUEUE_STORAGE_KEY = 'agent_city_daily_queue_v1';
+const UPLOAD_STREAK_STORAGE_KEY = 'agent_city_upload_streak_v1';
+const WEEKLY_UPLOAD_GOAL = 7;
 
 const QUEUE_STATUS_LABELS: Record<DailyQueueStatus, string> = {
   draft: 'טיוטה',
@@ -381,6 +383,10 @@ export function OneClickShortStudio() {
   const [isCheckingSystem, setIsCheckingSystem] = useState(false);
   const [systemChecks, setSystemChecks] = useState<SystemCheckItem[] | null>(null);
   const [dailyQueue, setDailyQueue] = useState<DailyQueueItem[]>([]);
+  const [uploadStreak, setUploadStreak] = useState<{ count: number; lastDate: string | null }>({
+    count: 0,
+    lastDate: null,
+  });
   const [activeQueueId, setActiveQueueId] = useState<string | null>(null);
   const [isPreparingQueue, setIsPreparingQueue] = useState(false);
   const [showUploadGuide, setShowUploadGuide] = useState(false);
@@ -463,6 +469,20 @@ export function OneClickShortStudio() {
       }
     } catch {
       // Ignore malformed local queue
+    }
+    try {
+      const rawStreak = window.localStorage.getItem(UPLOAD_STREAK_STORAGE_KEY);
+      if (rawStreak) {
+        const parsed = JSON.parse(rawStreak) as { count?: number; lastDate?: string | null };
+        if (typeof parsed.count === 'number' && parsed.count >= 0) {
+          setUploadStreak({
+            count: parsed.count,
+            lastDate: typeof parsed.lastDate === 'string' ? parsed.lastDate : null,
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed streak data
     }
     try {
       const savedWm = window.localStorage.getItem('agent_city_channel_watermark_v1');
@@ -2578,9 +2598,52 @@ export function OneClickShortStudio() {
     (id: string, status: DailyQueueStatus) => {
       const next = dailyQueue.map((q) => (q.id === id ? { ...q, status } : q));
       persistDailyQueue(next);
+      if (status === 'uploaded') {
+        const now = new Date();
+        const today = now.toISOString().slice(0, 10);
+        const yest = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
+        setUploadStreak((prev) => {
+          const nextStreak =
+            prev.lastDate === today
+              ? prev
+              : prev.lastDate === yest
+                ? { count: prev.count + 1, lastDate: today }
+                : { count: 1, lastDate: today };
+          try {
+            window.localStorage.setItem(
+              UPLOAD_STREAK_STORAGE_KEY,
+              JSON.stringify(nextStreak)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+          return nextStreak;
+        });
+      }
     },
     [dailyQueue, persistDailyQueue]
   );
+
+  const handleExportFullBackupJson = useCallback(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      weeklyUploadGoal: WEEKLY_UPLOAD_GOAL,
+      uploadStreak,
+      recentShorts,
+      dailyQueue,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `agent-city-backup-${today}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExportStatus('גיבוי מלא של היסטוריית הסרטונים והתור הורד כקובץ JSON!');
+  }, [dailyQueue, recentShorts, uploadStreak]);
 
   const handleApplyChannelPreset = useCallback(
     (preset: ChannelPreset) => {
@@ -4545,8 +4608,52 @@ export function OneClickShortStudio() {
         </div>
       </div>
 
-      {/* Batch Shorts Queue — Daily 3 Viral Shorts (localStorage) */}
+      {/* Batch Shorts Queue — Daily 3 / Weekly 5 Viral Shorts (localStorage) */}
       <div className="mt-6 border-t border-white/10 pt-5 space-y-3">
+        {/* Upload Streak & Weekly Monetization Goal Tracker */}
+        {(() => {
+          const uploadedCount = channelStats.uploadedCount;
+          const pct = Math.min(100, Math.round((uploadedCount / WEEKLY_UPLOAD_GOAL) * 100));
+          return (
+            <div className="rounded-xl border border-emerald-400/25 bg-gradient-to-l from-emerald-500/10 via-slate-950/75 to-cyan-500/8 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-black text-emerald-100">
+                    יעד ערוץ לרווחים
+                  </span>
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+                    {uploadedCount} / {WEEKLY_UPLOAD_GOAL} הועלו השבוע
+                  </span>
+                  <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                    🔥 רצף העלאות: {uploadStreak.count}{' '}
+                    {uploadStreak.count === 1 ? 'יום' : 'ימים'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  id="export-history-backup-btn"
+                  onClick={handleExportFullBackupJson}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/25 cursor-pointer transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>גיבוי היסטוריה (JSON)</span>
+                </button>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                <div
+                  className="h-full rounded-full bg-gradient-to-l from-emerald-400 to-teal-300 transition-all duration-300"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                {uploadedCount >= WEEKLY_UPLOAD_GOAL
+                  ? 'מעולה! עמדתם ביעד השבועי של 7 סרטונים — המשיכו כך כדי לצבור מומנטום באלגוריתם.'
+                  : `עוד ${WEEKLY_UPLOAD_GOAL - uploadedCount} סרטונים ליעד השבועי (7/7) לשמירה על עקביות העלאות.`}
+              </p>
+            </div>
+          );
+        })()}
+
         {/* Compact Channel Stats Row */}
         <div className="grid grid-cols-3 gap-2.5">
           <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/8 px-3 py-2 text-center">
