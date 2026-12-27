@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -17,6 +19,7 @@ import {
   Loader2,
   Mic,
   Music,
+  PackageCheck,
   Pause,
   Play,
   RefreshCw,
@@ -155,6 +158,13 @@ interface ExportMeta {
   filename: string;
 }
 
+interface SystemCheckItem {
+  id: 'image' | 'tts' | 'script' | 'codec';
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
 const VIDEO_BITS_PER_SECOND = 8_000_000; // 8 Mbps crisp HD for YouTube Shorts
 const AUDIO_BITS_PER_SECOND = 192_000; // 192 kbps clean narration audio
 
@@ -240,6 +250,8 @@ export function OneClickShortStudio() {
   const [isRegeneratingAll, setIsRegeneratingAll] = useState(false);
   const [autoProduceStep, setAutoProduceStep] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [autoProduceLabel, setAutoProduceLabel] = useState<string | null>(null);
+  const [isCheckingSystem, setIsCheckingSystem] = useState(false);
+  const [systemChecks, setSystemChecks] = useState<SystemCheckItem[] | null>(null);
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
@@ -1508,6 +1520,154 @@ export function OneClickShortStudio() {
     void handleFullAutoProduce(nextPreset.topicEnglish, nextPreset.category);
   }, [handleFullAutoProduce, topicInput]);
 
+  const handleSystemCheck = useCallback(async () => {
+    if (isCheckingSystem) return;
+    setIsCheckingSystem(true);
+
+    const results: SystemCheckItem[] = [];
+
+    // 1. Browser MediaRecorder codec detection
+    if (typeof MediaRecorder === 'undefined') {
+      results.push({
+        id: 'codec',
+        label: 'MediaRecorder',
+        ok: false,
+        detail: 'לא נתמך בדפדפן זה',
+      });
+    } else {
+      const supported = MIME_PRIORITIES.find((c) => {
+        try {
+          return MediaRecorder.isTypeSupported(c.mime);
+        } catch {
+          return false;
+        }
+      });
+      results.push({
+        id: 'codec',
+        label: 'ייצוא וידאו',
+        ok: Boolean(supported),
+        detail: supported ? `${supported.format} (${supported.label})` : 'WebM ברירת מחדל',
+      });
+    }
+
+    // 2. Parallel live checks on /api/scene-image, /api/tts, /api/short-script
+    const [imgRes, ttsRes, scriptRes] = await Promise.all([
+      (async (): Promise<SystemCheckItem> => {
+        try {
+          const r = await fetch(
+            `/api/scene-image?prompt=${encodeURIComponent(
+              'cinematic glowing cosmos night sky'
+            )}&category=${encodeURIComponent('Space Mysteries')}&style=${encodeURIComponent(
+              visualStyle
+            )}&seed=syscheck-${Date.now()}`
+          );
+          if (!r.ok) {
+            return { id: 'image', label: 'תמונות 9:16', ok: false, detail: `HTTP ${r.status}` };
+          }
+          const src = r.headers.get('X-Image-Source') || 'Photo';
+          const blob = await r.blob();
+          const kb = Math.round(blob.size / 1024);
+          return {
+            id: 'image',
+            label: 'תמונות 9:16',
+            ok: blob.type.startsWith('image/') && blob.size > 8192,
+            detail: `${src} · ${kb} KB`,
+          };
+        } catch {
+          return { id: 'image', label: 'תמונות 9:16', ok: false, detail: 'שגיאת חיבור' };
+        }
+      })(),
+      (async (): Promise<SystemCheckItem> => {
+        try {
+          const r = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: 'System check complete. Ready to create viral shorts.',
+              voice,
+            }),
+          });
+          if (!r.ok) {
+            return { id: 'tts', label: 'קריינות MP3', ok: false, detail: `HTTP ${r.status}` };
+          }
+          const blob = await r.blob();
+          const kb = Math.round(blob.size / 1024);
+          return {
+            id: 'tts',
+            label: 'קריינות MP3',
+            ok: blob.size > 5120,
+            detail: `MP3 · ${kb} KB`,
+          };
+        } catch {
+          return { id: 'tts', label: 'קריינות MP3', ok: false, detail: 'שגיאת חיבור' };
+        }
+      })(),
+      (async (): Promise<SystemCheckItem> => {
+        try {
+          const settings = loadStudioSettings();
+          const r = await fetch('/api/short-script', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(settings.geminiApiKey ? { 'x-gemini-api-key': settings.geminiApiKey } : {}),
+            },
+            body: JSON.stringify({
+              topic: topicInput.trim() || ONE_CLICK_PRESETS[0].topicEnglish,
+              category: selectedCategory,
+            }),
+          });
+          if (!r.ok) {
+            return { id: 'script', label: 'מנוע תסריט', ok: false, detail: `HTTP ${r.status}` };
+          }
+          const data = (await r.json()) as { mode?: 'ai' | 'local'; scenes?: unknown[] };
+          const modeLabel = data.mode === 'ai' ? 'AI Mode (Gemini)' : 'Fast Local';
+          const has5 = Array.isArray(data.scenes) && data.scenes.length === 5;
+          return {
+            id: 'script',
+            label: 'מנוע תסריט',
+            ok: has5,
+            detail: `${modeLabel} · ${data.scenes?.length ?? 0} סצנות`,
+          };
+        } catch {
+          return { id: 'script', label: 'מנוע תסריט', ok: false, detail: 'שגיאת חיבור' };
+        }
+      })(),
+    ]);
+
+    setSystemChecks([imgRes, ttsRes, scriptRes, ...results]);
+    setIsCheckingSystem(false);
+  }, [isCheckingSystem, selectedCategory, topicInput, visualStyle, voice]);
+
+  const handleDownloadFullBundle = useCallback(() => {
+    if (!exportedVideoUrl) return;
+    const filename = lastExportMeta?.filename || `${getSlug()}-1080x1920.webm`;
+    const a = document.createElement('a');
+    a.href = exportedVideoUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+
+    setTimeout(() => handleDownloadThumbnail(), 280);
+    setTimeout(() => handleDownloadSrt(), 560);
+    setExportStatus('חבילת העלאה מלאה הורדה: וידאו + Thumbnail PNG + כתוביות SRT!');
+  }, [exportedVideoUrl, getSlug, handleDownloadSrt, handleDownloadThumbnail, lastExportMeta]);
+
+  const ctrTitles = useMemo(() => {
+    const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
+    const shortTopic = cleanTopic.length > 52 ? `${cleanTopic.slice(0, 49)}...` : cleanTopic;
+    return [
+      shortData.youtubeTitle,
+      `Nobody Tells You This About ${shortTopic} 😱`,
+      `I Tested ${shortTopic} — Here's The Truth`,
+    ];
+  }, [shortData.topic, shortData.youtubeTitle]);
+
+  const pinnedCommentCta = useMemo(() => {
+    const cleanTopic = shortData.topic.trim().replace(/[?.!]+$/, '');
+    return `Did you already know this about "${cleanTopic}"? 👇 Comment YES or NO — and tag a friend who needs to see this!`;
+  }, [shortData.topic]);
+
   const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
     { id: 'scenes', label: 'סצנות וציון', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'audio', label: 'קול ומוזיקה', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
@@ -1547,17 +1707,61 @@ export function OneClickShortStudio() {
             </span>
           </div>
 
-          <button
-            type="button"
-            id="surprise-me-btn"
-            disabled={isGenerating || isExporting}
-            onClick={handleSurpriseMe}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
-          >
-            <Shuffle className="h-3.5 w-3.5" />
-            <span>הפתע אותי</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="system-check-btn"
+              disabled={isCheckingSystem || isExporting}
+              onClick={() => void handleSystemCheck()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/22 disabled:opacity-50 cursor-pointer"
+            >
+              {isCheckingSystem ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Activity className="h-3.5 w-3.5" />
+              )}
+              <span>{isCheckingSystem ? 'בודק מערכת...' : 'בדוק מוכנות מערכת'}</span>
+            </button>
+
+            <button
+              type="button"
+              id="surprise-me-btn"
+              disabled={isGenerating || isExporting}
+              onClick={handleSurpriseMe}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              <span>הפתע אותי</span>
+            </button>
+          </div>
         </div>
+
+        {systemChecks && (
+          <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-slate-950/85 p-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {systemChecks.map((item) => (
+              <div
+                key={item.id}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[11px] ${
+                  item.ok
+                    ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-100'
+                    : 'border-amber-400/40 bg-amber-500/12 text-amber-100'
+                }`}
+              >
+                {item.ok ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <span className="block font-bold">{item.label}</span>
+                  <span dir="ltr" className="block truncate font-mono text-[10px] opacity-85">
+                    {item.detail}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Single prominent input + CTA row */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -2631,19 +2835,33 @@ export function OneClickShortStudio() {
               </div>
 
               <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <span className="block text-[10px] text-zinc-400">כותרת ויראלית (EN)</span>
-                    <p dir="ltr" className="truncate text-left text-xs font-semibold text-white">
-                      {shortData.youtubeTitle}
-                    </p>
-                  </div>
-                  <CopyButton text={shortData.youtubeTitle} label="העתק" size="xs" />
+                <div className="rounded-lg border border-white/8 bg-black/35 p-3 space-y-2">
+                  <span className="block text-[10px] font-semibold text-amber-200">
+                    3 כותרות חלופיות לניסוי CTR (EN)
+                  </span>
+                  {ctrTitles.map((title, idx) => (
+                    <div
+                      key={idx}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-white/8 bg-slate-950/70 px-2.5 py-2"
+                    >
+                      <div className="min-w-0 flex-1 flex items-center gap-2">
+                        <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                          #{idx + 1}
+                        </span>
+                        <p dir="ltr" className="truncate text-left text-xs font-semibold text-white">
+                          {title}
+                        </p>
+                      </div>
+                      <CopyButton text={title} label="העתק" size="xs" />
+                    </div>
+                  ))}
                 </div>
 
                 <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/8 bg-black/35 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[10px] text-zinc-400">תיאור קצר (EN)</span>
+                    <span className="block text-[10px] text-zinc-400">
+                      תיאור קצר מותאם אלגוריתם (EN)
+                    </span>
                     <p dir="ltr" className="whitespace-pre-wrap text-left text-xs text-zinc-200">
                       {shortData.youtubeDescription}
                     </p>
@@ -2657,9 +2875,21 @@ export function OneClickShortStudio() {
                   </div>
                   <CopyButton
                     text={shortData.youtubeHashtags.join(' ')}
-                    label="העתק Hashtags"
+                    label="העתק תגיות"
                     size="xs"
                   />
+                </div>
+
+                <div className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/8 px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-[10px] font-semibold text-emerald-200">
+                      הודעת Pin Comment לעידוד תגובות ושיתופים (EN)
+                    </span>
+                    <p dir="ltr" className="text-left text-xs text-zinc-100">
+                      {pinnedCommentCta}
+                    </p>
+                  </div>
+                  <CopyButton text={pinnedCommentCta} label="העתק תגובה" size="xs" />
                 </div>
               </div>
             </div>
@@ -2890,6 +3120,15 @@ export function OneClickShortStudio() {
                   <Download className="h-3.5 w-3.5" />
                   <span>הורדה ישירה של הקובץ המוכן</span>
                 </a>
+                <button
+                  type="button"
+                  id="download-full-bundle-btn"
+                  onClick={handleDownloadFullBundle}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/18 px-3 py-2 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/28 cursor-pointer transition-colors"
+                >
+                  <PackageCheck className="h-3.5 w-3.5" />
+                  <span>הורד חבילת העלאה מלאה (וידאו + PNG + SRT)</span>
+                </button>
                 <button
                   type="button"
                   id="next-viral-short-btn"
