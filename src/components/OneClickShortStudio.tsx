@@ -580,6 +580,33 @@ export function OneClickShortStudio() {
     [fetchAllSceneImages, shortData, visualStyle]
   );
 
+  const handleRefreshWeakImages = useCallback(async () => {
+    const weakScenes = shortData.scenes.filter((scene) => {
+      const src = (sceneImageSources[scene.sceneNumber] || '').toLowerCase();
+      return !src || src.includes('picsum');
+    });
+
+    if (weakScenes.length === 0) {
+      setImageLoadStatus('כל 5 התמונות כבר ממקורות רלוונטיים איכותיים (ללא Picsum)!');
+      return;
+    }
+
+    setImageLoadStatus(`מרענן ${weakScenes.length} תמונות חלשות/גיבוי...`);
+    await Promise.all(
+      weakScenes.map(async (scene) => {
+        setRegeneratingScenes((prev) => ({ ...prev, [scene.sceneNumber]: true }));
+        await fetchSingleSceneImage(
+          scene,
+          shortData.category,
+          `${Date.now()}-weak-${scene.sceneNumber}-${Math.floor(Math.random() * 9999)}`,
+          visualStyle
+        );
+        setRegeneratingScenes((prev) => ({ ...prev, [scene.sceneNumber]: false }));
+      })
+    );
+    setImageLoadStatus(`רענון ${weakScenes.length} תמונות חלשות הושלם!`);
+  }, [fetchSingleSceneImage, sceneImageSources, shortData.category, shortData.scenes, visualStyle]);
+
   const handleSaveScenePrompt = useCallback(
     async (sceneNumber: number, regenerateNow: boolean) => {
       const cleaned = promptDraft.trim();
@@ -2118,19 +2145,32 @@ export function OneClickShortStudio() {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={isGenerating || isExporting || isRegeneratingAll}
-            onClick={() => void handleRegenerateAllImages()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer transition-colors"
-          >
-            {isRegeneratingAll ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
-            )}
-            <span>{isRegeneratingAll ? 'מחליף תמונות...' : 'החלף את כל התמונות'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="refresh-weak-images-btn"
+              disabled={isGenerating || isExporting || isRegeneratingAll}
+              onClick={() => void handleRefreshWeakImages()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>רענן רק תמונות חלשות</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isGenerating || isExporting || isRegeneratingAll}
+              onClick={() => void handleRegenerateAllImages()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {isRegeneratingAll ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{isRegeneratingAll ? 'מחליף תמונות...' : 'החלף את כל התמונות'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

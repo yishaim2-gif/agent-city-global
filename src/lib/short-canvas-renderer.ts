@@ -757,16 +757,14 @@ function drawKenBurnsImage(
   if (!natW || !natH) return;
 
   const progress = Math.min(1, Math.max(0, sceneTime / Math.max(0.5, sceneDuration)));
-  // Gentle alternating zoom/pan direction per scene
-  const zoomIn = sceneNumber % 2 === 1;
-  const zoom = (zoomIn ? 1.04 + progress * 0.09 : 1.13 - progress * 0.09) * extraZoom;
-  const panDirX = sceneNumber % 3 === 0 ? -1 : 1;
-  const panDirY = sceneNumber % 2 === 0 ? -1 : 1;
-  const panX = (progress - 0.5) * 34 * panDirX;
-  const panY = (progress - 0.5) * 26 * panDirY;
+  // Gentle ease-in-out progress for smooth cinematic camera glide
+  const smoothProgress = 0.5 - 0.5 * Math.cos(progress * Math.PI);
 
   const canvasRatio = CANVAS_W / CANVAS_H;
   const imgRatio = natW / natH;
+  const isWideLandscape = imgRatio > canvasRatio * 1.15;
+
+  // Smart cover-fit sizing (never stretches or distorts)
   let drawW = CANVAS_W;
   let drawH = CANVAS_H;
   if (imgRatio > canvasRatio) {
@@ -777,8 +775,55 @@ function drawKenBurnsImage(
     drawH = CANVAS_W / imgRatio;
   }
 
+  // Gentle alternating zoom direction per scene
+  const zoomIn = sceneNumber % 2 === 1;
+  const baseZoom = isWideLandscape
+    ? zoomIn
+      ? 1.03 + smoothProgress * 0.05
+      : 1.08 - smoothProgress * 0.05
+    : zoomIn
+      ? 1.04 + smoothProgress * 0.09
+      : 1.13 - smoothProgress * 0.09;
+  const zoom = baseZoom * extraZoom;
+
+  // Maximum safe pan distance so black bars can never appear at edges
+  const maxPanX = Math.max(0, (drawW * zoom - CANVAS_W) / 2 - 4);
+  const maxPanY = Math.max(0, (drawH * zoom - CANVAS_H) / 2 - 4);
+
+  const panDirX = sceneNumber % 2 === 1 ? 1 : -1;
+  const panDirY = sceneNumber % 3 === 0 ? -1 : 1;
+
+  // Landscape photos get slow cinematic horizontal panning across the center crop
+  const targetPanX = isWideLandscape
+    ? (smoothProgress - 0.5) * Math.min(maxPanX * 1.35, 220) * panDirX
+    : (smoothProgress - 0.5) * Math.min(maxPanX, 34) * panDirX;
+  const targetPanY = isWideLandscape
+    ? (smoothProgress - 0.5) * Math.min(maxPanY, 16) * panDirY
+    : (smoothProgress - 0.5) * Math.min(maxPanY, 26) * panDirY;
+
+  const panX = Math.max(-maxPanX, Math.min(maxPanX, targetPanX));
+  const panY = Math.max(-maxPanY, Math.min(maxPanY, targetPanY));
+
+  const clampedAlpha = Math.max(0, Math.min(1, alpha));
+
+  // Subtle blurred edge backdrop during zoom-punch / crossfade so edges stay rich
+  if (Math.abs(extraZoom - 1) > 0.015) {
+    ctx.save();
+    ctx.globalAlpha = clampedAlpha * 0.72;
+    if ('filter' in ctx) {
+      ctx.filter = 'blur(22px)';
+    }
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.scale(1.16, 1.16);
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    if ('filter' in ctx) {
+      ctx.filter = 'none';
+    }
+    ctx.restore();
+  }
+
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.globalAlpha = clampedAlpha;
   ctx.translate(CANVAS_W / 2 + panX, CANVAS_H / 2 + panY);
   ctx.scale(zoom, zoom);
   ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);

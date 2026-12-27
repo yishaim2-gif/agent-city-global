@@ -46,6 +46,10 @@ const BANNED_IMAGE_TERMS = [
   'coat_of_arms', 'coat of arms', 'seal', 'emblem', 'cartoon', 'vector',
   'schema', 'blueprint', 'infographic', 'table', 'timeline', 'stamp', 'plaque',
   'disambig', 'commons-logo', 'question_book', 'ambox', 'wiki_letter',
+  'black_and_white', 'black and white', 'monochrome', 'grayscale', 'greyscale',
+  'b&w', 'sepia', 'engraving', 'etching', 'woodcut', 'lithograph',
+  'manuscript', 'document', 'newspaper', 'signature', 'screenshot',
+  'book_cover', 'frontispiece', 'herbarium', 'text_page', 'scan_of',
 ];
 
 const CATEGORY_CLEAN_KEYWORDS: Record<string, string[]> = {
@@ -62,7 +66,9 @@ const CATEGORY_CLEAN_KEYWORDS: Record<string, string[]> = {
 const SPACE_SCIENCE_TERMS = [
   'space', 'black hole', 'planet', 'galaxy', 'nebula', 'star', 'astronaut',
   'cosmos', 'universe', 'moon', 'mars', 'sun', 'orbit', 'nasa', 'earth',
-  'telescope', 'rocket', 'comet', 'supernova', 'solar',
+  'telescope', 'rocket', 'comet', 'supernova', 'solar', 'physics', 'quantum',
+  'atom', 'particle', 'laser', 'gravity', 'relativity', 'plasma', 'magnetic',
+  'radiation', 'energy', 'fusion', 'aurora', 'lightning', 'atmosphere',
 ];
 
 interface CachedImage {
@@ -134,8 +140,22 @@ function isCleanPhotoUrl(url: string, title = ''): boolean {
   return true;
 }
 
+function scorePortraitFit(width: number, height: number): number {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const ratio = w / h;
+  const targetRatio = 9 / 16; // 0.5625
+  // Closer to vertical 9:16 gets higher score (max 100)
+  const ratioDistance = Math.abs(ratio - targetRatio);
+  const orientationScore = Math.max(0, 100 - ratioDistance * 60);
+  // Bonus for true portrait & high resolution up to 1600px
+  const portraitBonus = h >= w ? 25 : 0;
+  const resScore = Math.min(25, (Math.min(1600, Math.max(w, h)) / 1600) * 25);
+  return orientationScore + portraitBonus + resScore;
+}
+
 function isSpaceOrScienceQuery(prompt: string, category: string): boolean {
-  if (category === 'Space Mysteries') return true;
+  if (category === 'Space Mysteries' || category === 'Mind-Blowing Science') return true;
   const combined = `${prompt} ${category}`.toLowerCase();
   return SPACE_SCIENCE_TERMS.some((t) => combined.includes(t));
 }
@@ -347,7 +367,7 @@ async function fetchWikipediaPageImagesByTitles(
   try {
     const url = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(
       titles.slice(0, 8).join('|')
-    )}&prop=pageimages&piprop=thumbnail|original&pithumbsize=1080&redirects=1&format=json`;
+    )}&prop=pageimages&piprop=thumbnail|original&pithumbsize=1600&redirects=1&format=json`;
     const res = await fetch(url, {
       signal: controller.signal,
       headers: { 'User-Agent': APP_USER_AGENT },
@@ -370,14 +390,10 @@ async function fetchWikipediaPageImagesByTitles(
 
     if (candidates.length === 0) return null;
 
-    // Prefer portrait/vertical or well-proportioned wide photography
-    candidates.sort((a, b) => {
-      const aRatio = a.h / Math.max(1, a.w);
-      const bRatio = b.h / Math.max(1, b.w);
-      return bRatio - aRatio;
-    });
-
-    const chosen = candidates[hashSeed(seed) % candidates.length];
+    // Score & pick among top 3 closest-to-9:16 high-res photos
+    candidates.sort((a, b) => scorePortraitFit(b.w, b.h) - scorePortraitFit(a.w, a.h));
+    const topPool = candidates.slice(0, Math.min(3, candidates.length));
+    const chosen = topPool[hashSeed(seed) % topPool.length];
     const img = await fetchImageBytes(chosen.url, 8000, {
       'User-Agent': APP_USER_AGENT,
       Accept: 'image/jpeg,image/png,image/webp',
@@ -472,7 +488,7 @@ async function fetchFromWikimediaCommons(
     try {
       const apiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=12&gsrsearch=${encodeURIComponent(
         q
-      )}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1080&format=json`;
+      )}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1600&format=json`;
       const searchRes = await fetch(apiUrl, {
         signal: controller.signal,
         headers: { 'User-Agent': APP_USER_AGENT },
@@ -503,14 +519,14 @@ async function fetchFromWikimediaCommons(
 
       if (candidates.length === 0) continue;
 
-      // Prefer vertical or well-proportioned photography
-      candidates.sort((a, b) => {
-        const aRatio = (a.info.height ?? 1) / Math.max(1, a.info.width ?? 1);
-        const bRatio = (b.info.height ?? 1) / Math.max(1, b.info.width ?? 1);
-        return bRatio - aRatio;
-      });
-
-      const chosen = candidates[hashSeed(seed) % candidates.length];
+      // Score & pick among top 3 closest-to-9:16 high-res photos
+      candidates.sort(
+        (a, b) =>
+          scorePortraitFit(b.info.width ?? 1, b.info.height ?? 1) -
+          scorePortraitFit(a.info.width ?? 1, a.info.height ?? 1)
+      );
+      const topPool = candidates.slice(0, Math.min(3, candidates.length));
+      const chosen = topPool[hashSeed(seed) % topPool.length];
       const imageUrl = chosen.info.thumburl || chosen.info.url;
       if (!imageUrl) continue;
 
