@@ -1202,12 +1202,15 @@ function drawAnimatedHookCard(
   ctx.restore();
 }
 
+export type ThumbnailVariant = 'A' | 'B';
+
 export function drawThumbnailFrame(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
   state: SceneVisualState,
   captionStyle: CaptionStyleId,
-  media?: RenderMediaOptions
+  media?: RenderMediaOptions,
+  variant: ThumbnailVariant = 'A'
 ) {
   const hookScene = short.scenes[0];
   const customImg =
@@ -1221,6 +1224,80 @@ export function drawThumbnailFrame(
 
   drawCentralVectorIcon(ctx, 1, hookScene.accentHex, 1.4, hookScene.iconType);
   drawCinematicVignette(ctx);
+
+  const headline = short.titleEnglish.toUpperCase();
+  const catLabel = short.category.toUpperCase();
+
+  if (variant === 'B') {
+    // Style B: Split Drama — glowing top ribbon bar + dramatic center band + giant centered headline
+    drawUnifiedColorGrade(ctx);
+
+    ctx.save();
+    const bannerH = 148;
+    const bannerGrad = ctx.createLinearGradient(0, 0, CANVAS_W, bannerH);
+    bannerGrad.addColorStop(0, '#dc2626');
+    bannerGrad.addColorStop(0.55, '#f59e0b');
+    bannerGrad.addColorStop(1, '#dc2626');
+    ctx.shadowColor = '#f59e0b';
+    ctx.shadowBlur = 32;
+    ctx.fillStyle = bannerGrad;
+    ctx.fillRect(0, 0, CANVAS_W, bannerH);
+    ctx.shadowBlur = 0;
+
+    ctx.font = '900 44px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#020617';
+    ctx.fillText(`⚡ ${catLabel} ⚡`, CANVAS_W / 2, bannerH / 2 + 4);
+    ctx.restore();
+
+    // Dramatic center dark split band
+    const bandY = CANVAS_H * 0.36;
+    const bandH = CANVAS_H * 0.32;
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.86)';
+    ctx.fillRect(0, bandY, CANVAS_W, bandH);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, bandY, CANVAS_W, 8);
+    ctx.fillRect(0, bandY + bandH - 8, CANVAS_W, 8);
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = '900 84px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const words = headline.split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let line = '';
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > CANVAS_W - 120 && line) {
+        lines.push(line);
+        line = w;
+      } else {
+        line = test;
+      }
+    }
+    if (line) lines.push(line);
+
+    const lineH = 104;
+    const startY = bandY + bandH / 2 - ((Math.min(4, lines.length) - 1) * lineH) / 2;
+    lines.slice(0, 4).forEach((ln, idx) => {
+      const y = startY + idx * lineH;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = '#000000';
+      ctx.strokeText(ln, CANVAS_W / 2, y);
+      ctx.fillStyle = idx % 2 === 0 ? '#facc15' : '#ffffff';
+      ctx.fillText(ln, CANVAS_W / 2, y);
+    });
+    ctx.restore();
+
+    drawChannelWatermark(ctx, media?.channelWatermark);
+    return;
+  }
+
+  // Style A: Big Bold Hook over Scene 1 image with high contrast
   drawChannelWatermark(ctx, media?.channelWatermark);
 
   // Bold category pill
@@ -1228,7 +1305,6 @@ export function drawThumbnailFrame(
   ctx.font = '800 32px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const catLabel = short.category.toUpperCase();
   const pillW = ctx.measureText(catLabel).width + 72;
   ctx.fillStyle = hookScene.accentHex;
   ctx.beginPath();
@@ -1239,7 +1315,6 @@ export function drawThumbnailFrame(
   ctx.restore();
 
   // Giant high-CTR Hook text
-  const headline = short.titleEnglish.toUpperCase();
   ctx.save();
   ctx.font = '900 88px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';

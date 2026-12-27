@@ -15,7 +15,7 @@ export const MUSIC_MOODS: MusicMoodOption[] = [
   { id: 'voice_only', label: 'Voice Only', description: 'קריינות בלבד (ללא מוזיקה)' },
 ];
 
-export const NARRATION_SPEEDS = [0.95, 1.0, 1.1, 1.2] as const;
+export const NARRATION_SPEEDS = [0.95, 1.0, 1.05, 1.1, 1.15, 1.2] as const;
 export type NarrationSpeed = (typeof NARRATION_SPEEDS)[number];
 
 export interface AudioMixConfig {

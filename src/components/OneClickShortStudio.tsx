@@ -74,6 +74,7 @@ import {
   type CaptionStyleId,
   type RenderMediaOptions,
   type SceneVisualState,
+  type ThumbnailVariant,
 } from '@/lib/short-canvas-renderer';
 import {
   MUSIC_MOODS,
@@ -141,6 +142,70 @@ const VISUAL_STYLES = [
 ] as const;
 
 type VisualStyleId = (typeof VISUAL_STYLES)[number]['id'];
+
+interface ChannelPreset {
+  id: string;
+  name: string;
+  badge: string;
+  watermark: string;
+  category: ViralCategory;
+  visualStyle: VisualStyleId;
+  captionStyle: CaptionStyleId;
+  voice: VoiceId;
+  musicMood: MusicMoodId;
+  narrationSpeed: NarrationSpeed;
+}
+
+const CHANNEL_PRESETS: ChannelPreset[] = [
+  {
+    id: 'mindfacts',
+    name: 'MindFacts Daily',
+    badge: 'Psychology · 1.1x',
+    watermark: '@MindFactsDaily',
+    category: 'Psychology Facts',
+    visualStyle: 'Dark Thriller Noir',
+    captionStyle: 'hormozi',
+    voice: 'deep',
+    musicMood: 'lofi',
+    narrationSpeed: 1.1,
+  },
+  {
+    id: 'spacetime',
+    name: 'Space & Time Mysteries',
+    badge: 'Space · 1.0x',
+    watermark: '@SpaceTimeMysteries',
+    category: 'Space Mysteries',
+    visualStyle: 'Cinematic Realism',
+    captionStyle: 'minimal',
+    voice: 'british',
+    musicMood: 'epic',
+    narrationSpeed: 1.0,
+  },
+  {
+    id: 'futureai',
+    name: 'Future AI Secrets',
+    badge: 'AI & Tech · 1.15x',
+    watermark: '@FutureAISecrets',
+    category: 'AI and Tech',
+    visualStyle: 'Sci-Fi Neon',
+    captionStyle: 'neon',
+    voice: 'calm',
+    musicMood: 'energy',
+    narrationSpeed: 1.15,
+  },
+  {
+    id: 'historyvault',
+    name: 'Hidden History Vault',
+    badge: 'History · 1.05x',
+    watermark: '@HiddenHistoryVault',
+    category: 'History Secrets',
+    visualStyle: 'Dramatic Documentary',
+    captionStyle: 'hormozi',
+    voice: 'deep',
+    musicMood: 'epic',
+    narrationSpeed: 1.05,
+  },
+];
 
 function normalizeVoicePersona(raw: string): VoiceId {
   if (raw === 'deep' || raw === 'energetic' || raw === 'british' || raw === 'calm') {
@@ -278,6 +343,7 @@ export function OneClickShortStudio() {
   const [isPreparingQueue, setIsPreparingQueue] = useState(false);
   const [showUploadGuide, setShowUploadGuide] = useState(false);
   const [guideChecked, setGuideChecked] = useState<Record<number, boolean>>({});
+  const [activeChannelPresetId, setActiveChannelPresetId] = useState<string | null>(null);
   const [editingPromptScene, setEditingPromptScene] = useState<number | null>(null);
   const [promptDraft, setPromptDraft] = useState<string>('');
   const [imageLoadStatus, setImageLoadStatus] = useState<string | null>(null);
@@ -1115,34 +1181,42 @@ export function OneClickShortStudio() {
     setExportStatus('קובץ כתוביות SRT הורד בהצלחה (מוכן להעלאה ל-YouTube SEO)!');
   }, [getSlug, narrationSpeed, shortData]);
 
-  const handleDownloadThumbnail = useCallback(() => {
-    const offscreen = document.createElement('canvas');
-    offscreen.width = CANVAS_W;
-    offscreen.height = CANVAS_H;
-    const ctx = offscreen.getContext('2d');
-    if (!ctx) return;
+  const handleDownloadThumbnail = useCallback(
+    (variant: ThumbnailVariant = 'A') => {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = CANVAS_W;
+      offscreen.height = CANVAS_H;
+      const ctx = offscreen.getContext('2d');
+      if (!ctx) return;
 
-    drawThumbnailFrame(
-      ctx,
-      shortData,
-      visualStateRef.current,
-      captionStyle,
-      renderMediaOptions
-    );
+      drawThumbnailFrame(
+        ctx,
+        shortData,
+        visualStateRef.current,
+        captionStyle,
+        renderMediaOptions,
+        variant
+      );
 
-    offscreen.toBlob((blob) => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${getSlug()}-thumbnail-1080x1920.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setExportStatus('תמונת ה-Thumbnail (PNG 1080×1920) הורדה בהצלחה!');
-    }, 'image/png');
-  }, [captionStyle, getSlug, renderMediaOptions, shortData]);
+      offscreen.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${getSlug()}-thumbnail-${variant}-1080x1920.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setExportStatus(
+          `תמונת ה-Thumbnail Style ${variant} (${
+            variant === 'A' ? 'Big Bold Hook' : 'Split Drama'
+          } · PNG 1080×1920) הורדה בהצלחה!`
+        );
+      }, 'image/png');
+    },
+    [captionStyle, getSlug, renderMediaOptions, shortData]
+  );
 
   const handleTestVoice = useCallback(async () => {
     if (isTestingVoice) return;
@@ -1842,6 +1916,39 @@ export function OneClickShortStudio() {
     [dailyQueue, persistDailyQueue]
   );
 
+  const handleApplyChannelPreset = useCallback(
+    (preset: ChannelPreset) => {
+      stopAllAudio();
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setActiveChannelPresetId(preset.id);
+      setSelectedCategory(preset.category);
+      setVisualStyle(preset.visualStyle);
+      setCaptionStyle(preset.captionStyle);
+      setVoice(preset.voice);
+      setMusicMood(preset.musicMood);
+      setNarrationSpeed(preset.narrationSpeed);
+      setChannelWatermark(preset.watermark);
+      try {
+        window.localStorage.setItem('agent_city_channel_watermark_v1', preset.watermark);
+      } catch {
+        // Ignore storage quota errors
+      }
+      ttsArrayBufferRef.current = null;
+      sceneTtsBuffersRef.current = [];
+      const firstTopic = ONE_CLICK_PRESETS.find((p) => p.category === preset.category);
+      if (firstTopic) {
+        const next = buildSmartFallbackShort(firstTopic.topicEnglish, preset.category);
+        setTopicInput(firstTopic.topicEnglish);
+        setShortData(next);
+        setOriginalShortData(next);
+        setEditingSceneNumber(null);
+      }
+      setExportStatus(`הוחל פרופיל ערוץ: ${preset.name} (${preset.narrationSpeed}x)`);
+    },
+    [stopAllAudio]
+  );
+
   const tabs: Array<{ id: StudioTabId; label: string; icon: React.ReactNode }> = [
     { id: 'scenes', label: 'סצנות וציון', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'audio', label: 'קול ומוזיקה', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
@@ -1936,6 +2043,39 @@ export function OneClickShortStudio() {
             ))}
           </div>
         )}
+
+        {/* 4 Monetization Channel Presets (1-click full studio profile) */}
+        <div className="space-y-1.5">
+          <span className="block text-[11px] font-semibold text-zinc-400">
+            פרופילי ערוץ מוכנים לרווחים (Monetization Presets — לחיצה אחת מגדירה קול, מוזיקה, סגנון וכתוביות):
+          </span>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {CHANNEL_PRESETS.map((preset) => {
+              const active = activeChannelPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  id={`channel-preset-${preset.id}`}
+                  disabled={isGenerating || isExporting || autoProduceStep > 0}
+                  onClick={() => handleApplyChannelPreset(preset)}
+                  className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-all cursor-pointer disabled:opacity-50 ${
+                    active
+                      ? 'border-emerald-400/60 bg-emerald-500/18 text-white shadow-md shadow-emerald-500/10'
+                      : 'border-white/10 bg-slate-950/75 text-zinc-300 hover:border-cyan-400/40 hover:text-white'
+                  }`}
+                >
+                  <span dir="ltr" className="text-xs font-extrabold">
+                    {preset.name}
+                  </span>
+                  <span dir="ltr" className="font-mono text-[10px] text-cyan-200/85">
+                    {preset.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Single prominent input + CTA row */}
         <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -3218,23 +3358,36 @@ export function OneClickShortStudio() {
                 type="button"
                 id="download-thumbnail-btn"
                 disabled={isExporting}
-                onClick={handleDownloadThumbnail}
+                onClick={() => handleDownloadThumbnail('A')}
+                title="Big Bold Hook over Scene 1"
                 className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-2 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/22 disabled:opacity-50 cursor-pointer"
               >
                 <ImageDown className="h-3.5 w-3.5" />
-                <span>Thumbnail PNG</span>
+                <span>Thumb A (Bold)</span>
               </button>
               <button
                 type="button"
-                id="download-srt-btn"
+                id="download-thumbnail-b-btn"
                 disabled={isExporting}
-                onClick={handleDownloadSrt}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                onClick={() => handleDownloadThumbnail('B')}
+                title="Split Drama with glowing top ribbon"
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2 py-1.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/22 disabled:opacity-50 cursor-pointer"
               >
-                <FileText className="h-3.5 w-3.5 text-amber-300" />
-                <span>כתוביות SRT</span>
+                <ImageDown className="h-3.5 w-3.5" />
+                <span>Thumb B (Drama)</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              id="download-srt-btn"
+              disabled={isExporting}
+              onClick={handleDownloadSrt}
+              className="inline-flex w-full items-center justify-center gap-1 rounded-lg border border-white/15 bg-zinc-900 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5 text-amber-300" />
+              <span>הורד כתוביות SRT</span>
+            </button>
 
             {(isExporting || exportProgress > 0) && (
               <div className="space-y-1.5">
