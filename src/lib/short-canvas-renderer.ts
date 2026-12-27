@@ -525,6 +525,71 @@ function setCanvasLetterSpacing(ctx: CanvasRenderingContext2D, value: string): v
   }
 }
 
+function estimateWordSyllables(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean || clean.length <= 3) return 1;
+  const trimmed = clean
+    .replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '')
+    .replace(/^y/, '');
+  const groups = trimmed.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
+function getWordSpeechWeight(rawWord: string): number {
+  const clean = rawWord.replace(/[^a-zA-Z0-9%]/g, '');
+  const syllables = estimateWordSyllables(clean);
+  const lengthBonus = Math.min(2.2, clean.length * 0.14);
+  let weight = 0.65 + syllables * 0.55 + lengthBonus;
+  if (/(\.\.\.|…|[.?!]["'”’)]*)$/.test(rawWord)) {
+    weight += 1.6; // Longer natural pause at sentence end
+  } else if (/[,;:—–]["'”’)]*$/.test(rawWord)) {
+    weight += 0.85; // Subtle pause after comma / dash
+  }
+  return Math.max(0.5, weight);
+}
+
+function isSentenceEndWord(rawWord: string): boolean {
+  return /(\.\.\.|…|[.?!]["'”’)]*)$/.test(rawWord.trim());
+}
+
+function splitWordsIntoNaturalChunks<T extends { word: string }>(words: T[]): T[][] {
+  // First group into complete sentences so a chunk never mixes sentence end with next sentence start
+  const sentences: T[][] = [];
+  let curSentence: T[] = [];
+  for (const w of words) {
+    curSentence.push(w);
+    if (isSentenceEndWord(w.word)) {
+      sentences.push(curSentence);
+      curSentence = [];
+    }
+  }
+  if (curSentence.length > 0) {
+    sentences.push(curSentence);
+  }
+
+  const MAX_CHUNK = 4;
+  const chunks: T[][] = [];
+
+  for (const sentence of sentences) {
+    const sChunks: T[][] = [];
+    for (let i = 0; i < sentence.length; i += MAX_CHUNK) {
+      sChunks.push(sentence.slice(i, i + MAX_CHUNK));
+    }
+    // Prevent single orphan word in the last chunk of a sentence ([4, 1] -> [3, 2])
+    if (sChunks.length >= 2) {
+      const last = sChunks[sChunks.length - 1];
+      const prev = sChunks[sChunks.length - 2];
+      if (last.length === 1 && prev.length >= 3) {
+        const moved = prev.pop();
+        if (moved) last.unshift(moved);
+      }
+    }
+    chunks.push(...sChunks);
+  }
+
+  return chunks;
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
@@ -532,32 +597,41 @@ function drawCaptions(
   timeSec: number,
   style: CaptionStyleId
 ) {
-  const allSceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
-  if (allSceneWords.length === 0) return;
+  const rawSceneWords = short.words.filter((w) => w.sceneNumber === scene.sceneNumber);
+  if (rawSceneWords.length === 0) return;
 
   // Enforce strict LTR so English trailing punctuation (., ?, !, ...) never flips left
   ctx.direction = 'ltr';
 
-  // Group into crisp 3-4 word chunks (1-2 large centered lines like top Shorts channels)
-  const CHUNK_SIZE = 4;
-  const chunks: Array<typeof allSceneWords> = [];
-  for (let i = 0; i < allSceneWords.length; i += CHUNK_SIZE) {
-    chunks.push(allSceneWords.slice(i, i + CHUNK_SIZE));
-  }
+  // Compute realistic syllable + punctuation-pause timing dynamically (also upgrades old drafts)
+  const sceneStart = rawSceneWords[0].startSec;
+  const sceneEnd = Math.max(sceneStart + 0.1, rawSceneWords[rawSceneWords.length - 1].endSec);
+  const sceneSpan = sceneEnd - sceneStart;
+  const weights = rawSceneWords.map((w) => getWordSpeechWeight(w.word));
+  const totalWeight = weights.reduce((acc, v) => acc + v, 0) || 1;
+  let wCursor = sceneStart;
+  const allSceneWords = rawSceneWords.map((w, idx) => {
+    const dur = (weights[idx] / totalWeight) * sceneSpan;
+    const mapped = { ...w, startSec: wCursor, endSec: wCursor + dur };
+    wCursor += dur;
+    return mapped;
+  });
+
+  // Split into natural sentence-bounded 3-4 word chunks without orphan words
+  const chunks = splitWordsIntoNaturalChunks(allSceneWords);
   let activeChunkIdx = chunks.findIndex((chunk) => {
     const first = chunk[0];
     const last = chunk[chunk.length - 1];
     return timeSec >= first.startSec && timeSec <= last.endSec;
   });
   if (activeChunkIdx === -1) {
-    // Between chunks or past final word: show closest preceding chunk
     let latestPast = 0;
     for (let i = 0; i < chunks.length; i += 1) {
       if (timeSec >= chunks[i][0].startSec) latestPast = i;
     }
     activeChunkIdx = latestPast;
   }
-  const sceneWords = chunks[activeChunkIdx] ?? allSceneWords.slice(0, CHUNK_SIZE);
+  const sceneWords = chunks[activeChunkIdx] ?? allSceneWords.slice(0, 4);
 
   // Safe zone for YouTube Shorts: avoid right-side action buttons & bottom 420px metadata
   const safeLeft = 84;
@@ -595,6 +669,16 @@ function drawCaptions(
     }
   }
   if (currentLine.length > 0) lines.push(currentLine);
+
+  // Prevent orphan single word on the final wrapped line ([3, 1] -> [2, 2])
+  if (lines.length >= 2) {
+    const lastLine = lines[lines.length - 1];
+    const prevLine = lines[lines.length - 2];
+    if (lastLine.length === 1 && prevLine.length >= 3) {
+      const moved = prevLine.pop();
+      if (moved) lastLine.unshift(moved);
+    }
+  }
 
   const lineHeight = fontSize * 1.38;
   const blockHeight = lines.length * lineHeight;

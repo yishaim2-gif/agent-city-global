@@ -310,6 +310,29 @@ export function getRandomPreset(excludeTopic?: string): OneClickPreset {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function estimateSyllables(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean || clean.length <= 3) return 1;
+  const trimmed = clean
+    .replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '')
+    .replace(/^y/, '');
+  const groups = trimmed.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
+function computeSpeechWordWeight(rawWord: string): number {
+  const clean = rawWord.replace(/[^a-zA-Z0-9%]/g, '');
+  const syllables = estimateSyllables(clean);
+  const lengthBonus = Math.min(2.2, clean.length * 0.14);
+  let weight = 0.65 + syllables * 0.55 + lengthBonus;
+  if (/(\.\.\.|…|[.?!]["'”’)]*)$/.test(rawWord)) {
+    weight += 1.6;
+  } else if (/[,;:—–]["'”’)]*$/.test(rawWord)) {
+    weight += 0.85;
+  }
+  return Math.max(0.5, weight);
+}
+
 export function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
   const timed: TimedWord[] = [];
   let cursor = 0;
@@ -324,12 +347,16 @@ export function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
       continue;
     }
 
-    const perWord = scene.durationSec / rawWords.length;
+    const weights = rawWords.map((w) => computeSpeechWordWeight(w));
+    const totalWeight = weights.reduce((acc, v) => acc + v, 0) || 1;
+    let wordCursor = cursor;
+
     for (let i = 0; i < rawWords.length; i += 1) {
       const word = rawWords[i];
       const clean = word.toLowerCase().replace(/[^a-z0-9%]/g, '');
-      const startSec = cursor + i * perWord;
-      const endSec = cursor + (i + 1) * perWord;
+      const wordDur = (weights[i] / totalWeight) * scene.durationSec;
+      const startSec = wordCursor;
+      const endSec = wordCursor + wordDur;
       timed.push({
         word,
         startSec,
@@ -337,6 +364,7 @@ export function buildTimedWords(scenes: ShortScene[]): TimedWord[] {
         sceneNumber: scene.sceneNumber,
         isPowerWord: POWER_WORDS.has(clean) || word.endsWith('!'),
       });
+      wordCursor = endSec;
     }
     cursor += scene.durationSec;
   }
