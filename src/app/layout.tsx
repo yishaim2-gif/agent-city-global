@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Heebo, JetBrains_Mono, Rubik } from 'next/font/google';
+import { Anton, Heebo, JetBrains_Mono, Montserrat, Rubik } from 'next/font/google';
 import './globals.css';
 
 const heebo = Heebo({
@@ -13,6 +13,20 @@ const rubik = Rubik({
   subsets: ['hebrew', 'latin'],
   weight: ['500', '600', '700', '800'],
   variable: '--font-rubik',
+  display: 'swap',
+});
+
+const montserrat = Montserrat({
+  subsets: ['latin'],
+  weight: ['800', '900'],
+  variable: '--font-montserrat',
+  display: 'swap',
+});
+
+const anton = Anton({
+  subsets: ['latin'],
+  weight: ['400'],
+  variable: '--font-anton',
   display: 'swap',
 });
 
@@ -38,7 +52,7 @@ export default function RootLayout({
     <html
       lang="he"
       dir="rtl"
-      className={`${heebo.variable} ${rubik.variable} ${jetbrainsMono.variable} dark`}
+      className={`${heebo.variable} ${rubik.variable} ${montserrat.variable} ${anton.variable} ${jetbrainsMono.variable} dark`}
     >
       <body className="min-h-screen bg-slate-950 font-sans text-zinc-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
         {children}

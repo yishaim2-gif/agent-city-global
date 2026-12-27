@@ -294,6 +294,18 @@ function formatTimeMMSS(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+async function waitForCanvasFonts(): Promise<void> {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  try {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+  } catch {
+    // Proceed cleanly if fonts API rejects
+  }
+}
+
 export function OneClickShortStudio() {
   const [selectedCategory, setSelectedCategory] = useState<ViralCategory>(
     ONE_CLICK_PRESETS[0].category
@@ -772,14 +784,17 @@ export function OneClickShortStudio() {
     }
 
     setImageLoadStatus(`מרענן ${weakScenes.length} תמונות חלשות/גיבוי...`);
+    const refreshBatchId = `refresh-${Date.now()}`;
     await Promise.all(
       weakScenes.map(async (scene) => {
         setRegeneratingScenes((prev) => ({ ...prev, [scene.sceneNumber]: true }));
         await fetchSingleSceneImage(
           scene,
           shortData.category,
-          `${Date.now()}-weak-${scene.sceneNumber}-${Math.floor(Math.random() * 9999)}`,
-          visualStyle
+          `${refreshBatchId}-${scene.sceneNumber}-${Math.floor(Math.random() * 9999)}`,
+          visualStyle,
+          undefined,
+          refreshBatchId
         );
         setRegeneratingScenes((prev) => ({ ...prev, [scene.sceneNumber]: false }));
       })
@@ -1534,7 +1549,8 @@ export function OneClickShortStudio() {
   }, [getSlug, narrationSpeed, shortData]);
 
   const handleDownloadThumbnail = useCallback(
-    (variant: ThumbnailVariant = 'A') => {
+    async (variant: ThumbnailVariant = 'A') => {
+      await waitForCanvasFonts();
       const offscreen = document.createElement('canvas');
       offscreen.width = CANVAS_W;
       offscreen.height = CANVAS_H;
@@ -1727,6 +1743,9 @@ export function OneClickShortStudio() {
       setExportEtaSec(null);
       return;
     }
+
+    // Wait for Montserrat 900 & Anton webfonts before drawing frame 0
+    await waitForCanvasFonts();
 
     // Draw the opening frame BEFORE starting captureStream so frame 0 is never black/blank
     drawShortFrame(ctx, activeData, 0, visualStateRef.current, captionStyle, {

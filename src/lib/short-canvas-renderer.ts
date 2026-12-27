@@ -492,6 +492,39 @@ function drawCinematicVignette(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 }
 
+const cachedFontStacks: Partial<Record<'montserrat' | 'anton', string>> = {};
+
+function resolveCanvasFontFamily(kind: 'montserrat' | 'anton'): string {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return kind === 'anton'
+      ? 'Anton, Impact, system-ui, sans-serif'
+      : 'Montserrat, Inter, system-ui, sans-serif';
+  }
+  const existing = cachedFontStacks[kind];
+  if (existing) return existing;
+
+  const varName = kind === 'anton' ? '--font-anton' : '--font-montserrat';
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  const stack = raw
+    ? `${raw}, ${kind === 'anton' ? 'Anton, Impact' : 'Montserrat, Inter'}, system-ui, sans-serif`
+    : kind === 'anton'
+      ? 'Anton, Impact, system-ui, sans-serif'
+      : 'Montserrat, Inter, system-ui, sans-serif';
+  if (raw) cachedFontStacks[kind] = stack;
+  return stack;
+}
+
+function setCanvasLetterSpacing(ctx: CanvasRenderingContext2D, value: string): void {
+  const extended = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ('letterSpacing' in extended) {
+    try {
+      extended.letterSpacing = value;
+    } catch {
+      // Ignore unsupported letterSpacing values
+    }
+  }
+}
+
 function drawCaptions(
   ctx: CanvasRenderingContext2D,
   short: OneClickShortData,
@@ -535,7 +568,12 @@ function drawCaptions(
   const fontSize =
     style === 'hormozi' ? 80 : style === 'capcut' ? 76 : style === 'neon' ? 74 : 68;
   const fontWeight = style === 'minimal' ? 700 : 900;
-  ctx.font = `${fontWeight} ${fontSize}px Inter, system-ui, sans-serif`;
+  const captionFontFamily =
+    style === 'hormozi' || style === 'capcut'
+      ? resolveCanvasFontFamily('montserrat')
+      : 'Inter, system-ui, sans-serif';
+  ctx.font = `${fontWeight} ${fontSize}px ${captionFontFamily}`;
+  setCanvasLetterSpacing(ctx, style === 'hormozi' || style === 'capcut' ? '1px' : '0px');
   ctx.textBaseline = 'middle';
 
   const lines: Array<typeof sceneWords> = [];
@@ -1404,7 +1442,8 @@ export function drawThumbnailFrame(
     ctx.restore();
 
     ctx.save();
-    ctx.font = '900 84px Inter, system-ui, sans-serif';
+    ctx.font = `400 98px ${resolveCanvasFontFamily('anton')}`;
+    setCanvasLetterSpacing(ctx, '1.5px');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const words = headline.split(/\s+/).filter(Boolean);
@@ -1457,7 +1496,8 @@ export function drawThumbnailFrame(
 
   // Giant high-CTR Hook text
   ctx.save();
-  ctx.font = '900 88px Inter, system-ui, sans-serif';
+  ctx.font = `400 104px ${resolveCanvasFontFamily('anton')}`;
+  setCanvasLetterSpacing(ctx, '1.5px');
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const words = headline.split(/\s+/).filter(Boolean);
