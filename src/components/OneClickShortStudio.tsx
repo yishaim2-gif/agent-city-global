@@ -307,6 +307,7 @@ export function OneClickShortStudio() {
   const [voiceVolume, setVoiceVolume] = useState<number>(1.0);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [showWaveform, setShowWaveform] = useState<boolean>(true);
+  const [showLoopCta, setShowLoopCta] = useState<boolean>(true);
   const [showSafeZone, setShowSafeZone] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<StudioTabId>('scenes');
 
@@ -599,8 +600,9 @@ export function OneClickShortStudio() {
       sceneBgImages,
       channelWatermark,
       showWaveform,
+      showLoopCta,
     }),
-    [globalBgImage, sceneBgImages, channelWatermark, showWaveform]
+    [globalBgImage, sceneBgImages, channelWatermark, showWaveform, showLoopCta]
   );
 
   const effectiveDurationSec = useMemo(
@@ -3240,6 +3242,19 @@ export function OneClickShortStudio() {
                       }`}
                     >
                       Whoosh &amp; Pop: {sfxEnabled ? 'פעיל' : 'כבוי'}
+                    </button>
+                    <button
+                      type="button"
+                      id="toggle-loop-cta-btn"
+                      disabled={isExporting}
+                      onClick={() => setShowLoopCta((v) => !v)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                        showLoopCta
+                          ? 'border-rose-400/45 bg-rose-500/15 text-rose-200'
+                          : 'border-white/10 bg-white/5 text-zinc-400'
+                      }`}
+                    >
+                      Loop CTA: {showLoopCta ? 'פעיל' : 'כבוי'}
                     </button>
                   </div>
                 </div>

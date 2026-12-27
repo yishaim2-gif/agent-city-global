@@ -8,7 +8,7 @@ import type {
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
 
-export type CaptionStyleId = 'hormozi' | 'neon' | 'minimal';
+export type CaptionStyleId = 'hormozi' | 'capcut' | 'neon' | 'minimal';
 
 export interface CaptionStyleOption {
   id: CaptionStyleId;
@@ -21,6 +21,11 @@ export const CAPTION_STYLES: CaptionStyleOption[] = [
     id: 'hormozi',
     label: 'Hormozi Bold',
     description: 'צהוב-לבן בולט עם קפיצת Pop',
+  },
+  {
+    id: 'capcut',
+    label: 'CapCut Punch',
+    description: 'רקע צבעוני דינמי למילה הפעילה (CapCut Pro)',
   },
   {
     id: 'neon',
@@ -503,7 +508,8 @@ function drawCaptions(
   const maxWidth = CANVAS_W - safeLeft - safeRight;
   const centerX = safeLeft + maxWidth / 2;
 
-  const fontSize = style === 'hormozi' ? 74 : style === 'neon' ? 68 : 62;
+  const fontSize =
+    style === 'hormozi' ? 74 : style === 'capcut' ? 70 : style === 'neon' ? 68 : 62;
   const fontWeight = style === 'minimal' ? 700 : 900;
   ctx.font = `${fontWeight} ${fontSize}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = 'middle';
@@ -514,7 +520,8 @@ function drawCaptions(
   const spaceW = ctx.measureText(' ').width;
 
   for (const w of sceneWords) {
-    const displayWord = style === 'hormozi' ? w.word.toUpperCase() : w.word;
+    const displayWord =
+      style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word;
     const wWidth = ctx.measureText(displayWord).width;
     if (currentLine.length > 0 && currentWidth + spaceW + wWidth > maxWidth) {
       lines.push(currentLine);
@@ -529,7 +536,7 @@ function drawCaptions(
 
   const lineHeight = fontSize * 1.38;
   const blockHeight = lines.length * lineHeight;
-  const anchorY = CANVAS_H * 0.62;
+  const anchorY = style === 'capcut' ? CANVAS_H * 0.65 : CANVAS_H * 0.62;
   const startY = anchorY - blockHeight / 2 + lineHeight / 2;
 
   // Dynamic soft gradient scrim behind caption block for razor-sharp contrast over bright images
@@ -569,26 +576,75 @@ function drawCaptions(
 
   lines.forEach((line, lineIdx) => {
     const lineText = line
-      .map((w) => (style === 'hormozi' ? w.word.toUpperCase() : w.word))
+      .map((w) =>
+        style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word
+      )
       .join(' ');
     const totalLineWidth = ctx.measureText(lineText).width;
     let cursorX = centerX - totalLineWidth / 2;
     const y = startY + lineIdx * lineHeight;
 
     for (const w of line) {
-      const displayWord = style === 'hormozi' ? w.word.toUpperCase() : w.word;
+      const displayWord =
+        style === 'hormozi' || style === 'capcut' ? w.word.toUpperCase() : w.word;
       const wWidth = ctx.measureText(displayWord).width;
       const isActive = timeSec >= w.startSec && timeSec <= w.endSec;
       const isSpoken = timeSec > w.endSec;
       const isKeyword = w.isPowerWord || isViralPowerKeyword(w.word);
+      const wordProgress = isActive
+        ? Math.min(1, Math.max(0, (timeSec - w.startSec) / Math.max(0.08, w.endSec - w.startSec)))
+        : 0;
+      const popScale = isActive ? elasticPopScale(wordProgress) : 1;
 
-      if (style === 'hormozi') {
+      if (style === 'capcut') {
         ctx.save();
         const wordCenterX = cursorX + wWidth / 2;
         if (isActive) {
-          const wordProgress =
-            (timeSec - w.startSec) / Math.max(0.08, w.endSec - w.startSec);
-          const popScale = 1 + 0.18 * Math.sin(Math.min(1, wordProgress * 1.4) * Math.PI);
+          ctx.translate(wordCenterX, y);
+          ctx.scale(popScale, popScale);
+          ctx.translate(-wordCenterX, -y);
+
+          const pillColor = isKeyword ? '#ef4444' : scene.accentHex || '#facc15';
+          const padX = 18;
+          const padY = 12;
+          ctx.shadowColor = pillColor;
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = pillColor;
+          ctx.beginPath();
+          ctx.roundRect(
+            cursorX - padX,
+            y - fontSize * 0.54 - padY * 0.35,
+            wWidth + padX * 2,
+            fontSize * 1.08 + padY * 0.7,
+            20
+          );
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = isKeyword ? '#ffffff' : '#020617';
+          ctx.fillText(displayWord, cursorX, y);
+        } else {
+          ctx.textAlign = 'left';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = 'rgba(0,0,0,0.9)';
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 4;
+          ctx.lineWidth = 12;
+          ctx.strokeStyle = '#000000';
+          ctx.strokeText(displayWord, cursorX, y);
+          ctx.fillStyle = isKeyword
+            ? '#facc15'
+            : isSpoken
+              ? '#ffffff'
+              : 'rgba(255,255,255,0.72)';
+          ctx.fillText(displayWord, cursorX, y);
+        }
+        ctx.restore();
+      } else if (style === 'hormozi') {
+        ctx.save();
+        const wordCenterX = cursorX + wWidth / 2;
+        if (isActive) {
           ctx.translate(wordCenterX, y);
           ctx.scale(popScale, popScale);
           ctx.translate(-wordCenterX, -y);
@@ -619,6 +675,11 @@ function drawCaptions(
         ctx.textAlign = 'left';
         ctx.lineJoin = 'round';
         if (isActive) {
+          const wordCenterX = cursorX + wWidth / 2;
+          ctx.translate(wordCenterX, y);
+          ctx.scale(popScale, popScale);
+          ctx.translate(-wordCenterX, -y);
+
           const activeAccent = isKeyword ? '#22d3ee' : scene.accentHex;
           ctx.shadowColor = activeAccent;
           ctx.shadowBlur = 32;
@@ -677,6 +738,20 @@ function drawCaptions(
   });
 }
 
+/**
+ * Elastic spring pop curve: 1.0 -> 1.14 -> 1.04 so active words snap energetically.
+ */
+function elasticPopScale(progress: number): number {
+  const t = Math.min(1, Math.max(0, progress));
+  if (t < 0.32) {
+    // Rapid punch up 1.0 -> 1.14
+    return 1 + (t / 0.32) * 0.14;
+  }
+  // Elastic settle 1.14 -> 1.04
+  const settle = (t - 0.32) / 0.68;
+  return 1.14 - Math.sin(settle * Math.PI * 0.5) * 0.1;
+}
+
 const SMART_POWER_WORDS = new Set([
   'never', 'secret', 'secrets', 'brain', 'shocking', 'million', 'millions',
   'billion', 'billions', 'stop', 'actually', 'truth', 'deadly', 'impossible',
@@ -701,6 +776,7 @@ export interface RenderMediaOptions {
   channelWatermark?: string;
   showWaveform?: boolean;
   waveformLevels?: number[] | null;
+  showLoopCta?: boolean;
 }
 
 /**
@@ -1009,34 +1085,43 @@ export function drawShortFrame(
   }
   ctx.restore();
 
-  // 5. Sleek top scene badge with brief highlight pulse on scene change
-  const badgeHighlight = scene.sceneNumber > 1 && sceneTime < 0.35;
-  const badgeScale = badgeHighlight
-    ? 1 + 0.09 * Math.pow(1 - sceneTime / 0.35, 2)
-    : 1;
+  // 5. Animated Fact Pill in top safe corner with smooth slide-in entrance on every scene
+  const factPillLabels = ['HOOK', 'FACT 1', 'FACT 2', 'THE TWIST', 'LOOP CTA'];
+  const pillText = factPillLabels[scene.sceneNumber - 1] ?? scene.label;
+  const slideT = Math.min(1, Math.max(0, sceneTime / 0.28));
+  const slideEase = 1 - Math.pow(1 - slideT, 3);
+  const slideOffsetX = (1 - slideEase) * -90;
+  const pillHighlight = scene.sceneNumber > 1 && sceneTime < 0.35;
 
   ctx.save();
-  ctx.translate(CANVAS_W / 2, 120);
-  ctx.scale(badgeScale, badgeScale);
-  ctx.font = '700 30px Inter, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  const badgeW = Math.max(280, ctx.measureText(scene.label).width + 64);
-  if (badgeHighlight) {
+  ctx.globalAlpha = 0.2 + 0.8 * slideEase;
+  ctx.translate(64 + slideOffsetX, 118);
+  ctx.font = '900 28px Inter, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const dotSpace = 28;
+  const badgeW = Math.max(176, ctx.measureText(pillText).width + 58 + dotSpace);
+  if (pillHighlight || scene.sceneNumber === 1) {
     ctx.shadowColor = scene.accentHex;
-    ctx.shadowBlur = 24;
+    ctx.shadowBlur = 20;
   }
-  ctx.fillStyle = badgeHighlight ? scene.accentHex : 'rgba(2, 6, 23, 0.65)';
-  ctx.strokeStyle = badgeHighlight ? '#ffffff' : `${scene.accentHex}80`;
-  ctx.lineWidth = badgeHighlight ? 3 : 2;
+  ctx.fillStyle = pillHighlight ? scene.accentHex : 'rgba(2, 6, 23, 0.78)';
+  ctx.strokeStyle = pillHighlight ? '#ffffff' : scene.accentHex;
+  ctx.lineWidth = pillHighlight ? 3 : 2.5;
   ctx.beginPath();
-  ctx.roundRect(-badgeW / 2, -28, badgeW, 56, 28);
+  ctx.roundRect(0, -28, badgeW, 56, 28);
   ctx.fill();
   ctx.stroke();
-
   ctx.shadowBlur = 0;
-  ctx.fillStyle = badgeHighlight ? '#020617' : '#ffffff';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(scene.label, 0, 0);
+
+  // Live indicator dot
+  ctx.fillStyle = pillHighlight ? '#020617' : scene.accentHex;
+  ctx.beginPath();
+  ctx.arc(28, 0, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = pillHighlight ? '#020617' : '#ffffff';
+  ctx.fillText(pillText, 48, 1);
   ctx.restore();
 
   // 6. Optional refined Channel Watermark in top-left safe zone
@@ -1053,6 +1138,36 @@ export function drawShortFrame(
   // 7.5 Optional real-time Audio Waveform visualizer (safe band below captions)
   if (media?.showWaveform) {
     drawAudioWaveform(ctx, scene.accentHex, media.waveformLevels, timeSec);
+  }
+
+  // 7.8 Optional subtle Loop CTA badge in the final 1.2s of Scene 5 (safe zone)
+  const isLastScene = scene.sceneNumber === short.scenes.length;
+  const remainingInScene = scene.durationSec - sceneTime;
+  if (media?.showLoopCta !== false && isLastScene && remainingInScene <= 1.2 && remainingInScene >= 0) {
+    const enterT = Math.min(1, Math.max(0, (1.2 - remainingInScene) / 0.25));
+    const easeIn = 1 - Math.pow(1 - enterT, 3);
+    const bounceY = Math.sin(timeSec * 8) * 5;
+    ctx.save();
+    ctx.globalAlpha = easeIn;
+    ctx.translate(CANVAS_W / 2, CANVAS_H * 0.84 + (1 - easeIn) * 28 + bounceY);
+    ctx.font = '800 30px Inter, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const ctaLabel = '↑ Subscribe for Part 2';
+    const ctaW = ctx.measureText(ctaLabel).width + 64;
+    ctx.shadowColor = '#ef4444';
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.92)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(-ctaW / 2, -30, ctaW, 60, 30);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(ctaLabel, 0, 1);
+    ctx.restore();
   }
 
   // 8. Subtle footer credit above bottom safe margin (only when no custom watermark set)
